@@ -47,6 +47,9 @@ struct App {
     lock: Option<oee_store::lock::Lock>,
     /// The mini widget (D-57) is showing.
     mini_open: bool,
+    /// Why today's file can't be read, while it can't. Nothing is saved over it
+    /// and a day can't be started (D-62).
+    unreadable: Option<String>,
     /// When today's file was last compared with the screen (C-13).
     last_disk_check: std::time::Instant,
     /// The day being tracked and the JSON last written for it.
@@ -159,6 +162,7 @@ impl App {
             store,
             lock: None,
             mini_open: false,
+            unreadable: None,
             last_disk_check: std::time::Instant::now(),
             today,
             last_saved: String::new(),
@@ -323,6 +327,14 @@ impl App {
         };
         let Some(json) = pd.pending_save() else { return };
         let Some(record) = &pd.record else { return };
+        if let Err(e) = store.load_day(pd.date) {
+            // The edit stays unsaved and is retried; say so once.
+            let msg = format!("Couldn't read that day, so the app won't save over it: {e}");
+            if self.messages.last() != Some(&msg) {
+                self.push_message(msg);
+            }
+            return;
+        }
         match store.save_day(pd.date, record) {
             Ok(()) => pd.last_saved = json,
             Err(e) => {
@@ -351,16 +363,25 @@ impl App {
     fn load_day(&mut self, now: u32) {
         self.tracker = None;
         self.last_saved.clear();
+        self.unreadable = None;
         match self.store.as_ref().map(|s| s.load_day(self.today)) {
             Some(Ok(Some(record))) => {
                 self.last_saved = serde_json::to_string(&record).unwrap_or_default();
                 self.tracker = Some(Tracker::resume(record, self.settings.core, now));
             }
-            Some(Err(e)) => self
-                .messages
-                .push(format!("Couldn't read today's saved day: {e}")),
+            Some(Err(e)) => self.mark_unreadable(e.to_string()),
             _ => {}
         }
+    }
+
+    /// D-62: remember that today's file is bad, saying so once.
+    fn mark_unreadable(&mut self, why: String) {
+        if self.unreadable.is_none() {
+            self.push_message(format!(
+                "Couldn't read today's saved day, so the app won't save over it: {why}"
+            ));
+        }
+        self.unreadable = Some(why);
     }
 
     /// C-13: if today's file was changed by something else (the command-line
@@ -368,7 +389,16 @@ impl App {
     /// the file's version. Returns whether it reloaded.
     fn reload_if_changed_on_disk(&mut self, now: u32) -> bool {
         let Some(store) = &self.store else { return false };
-        let Ok(Some(disk)) = store.load_day(self.today) else { return false };
+        let disk = match store.load_day(self.today) {
+            Ok(disk) => disk,
+            Err(e) => {
+                self.mark_unreadable(e.to_string());
+                return false;
+            }
+        };
+        // Readable again, or moved aside.
+        self.unreadable = None;
+        let Some(disk) = disk else { return false };
         let Ok(disk_json) = serde_json::to_string(&disk) else { return false };
         if disk_json == self.last_saved {
             return false;
@@ -405,6 +435,11 @@ impl App {
             return;
         };
         if json == self.last_saved {
+            return;
+        }
+        // D-62: never replace a file the app can't read.
+        if let Err(e) = store.load_day(self.today) {
+            self.mark_unreadable(e.to_string());
             return;
         }
         match store.save_day(self.today, &t.record) {
@@ -808,6 +843,17 @@ impl eframe::App for App {
         let mut day_end_notices = Vec::new();
         egui::CentralPanel::default().show(ctx, |ui| {
             let Some(t) = self.tracker.as_mut() else {
+                // D-62: starting now would replace the file that can't be read.
+                if let Some(why) = &self.unreadable {
+                    ui.heading("Today's file can't be read");
+                    theme::error(ui, why);
+                    if let Some(store) = &self.store {
+                        let file = store.root().join("days").join(format!("{}.json", self.today));
+                        ui.label(format!("File: {}", file.display()));
+                    }
+                    ui.label("Repair it, or move it somewhere else to start the day again. This screen updates by itself. If a newer version saved it, update the app.");
+                    return;
+                }
                 // D-19: the Not started screen. D-04: today's planned windows come
                 // from the weekly calendar.
                 let planned = start::planned_for(&self.calendar, self.today);
@@ -1050,6 +1096,87 @@ mod tests {
         store.save_day(date(29), &theirs).unwrap();
         assert!(!app.reload_if_changed_on_disk(hm(9, 0)));
         assert_eq!(app.tracker.as_ref().unwrap().record.blocks()[1].note.as_deref(), Some("mine"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_unreadable_day_is_never_saved_over() {
+        // A damaged file, and one written by a newer version.
+        for (name, bad) in [("damaged", "{ nope"), ("newer", r#"{ "version": 999 }"#)] {
+            let dir = temp_dir(name);
+            std::fs::create_dir_all(dir.join("days")).unwrap();
+            let file = dir.join("days/2026-10-29.json");
+            std::fs::write(&file, bad).unwrap();
+            let mut app = App::open(Some(store::Store::new(&dir)), date(29), hm(9, 0));
+
+            // What pressing Start day does, then the end-of-frame save.
+            app.tracker = Some(Tracker::start_day(hm(9, 0), vec![], Settings::default()));
+            app.save_if_changed();
+            app.save_if_changed();
+
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), bad, "{name}");
+            let warnings = app.messages.iter().filter(|m| m.contains("won't save over it")).count();
+            assert_eq!(warnings, 1, "{name}: told once, not every frame: {:?}", app.messages);
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    #[test]
+    fn start_day_is_blocked_until_the_bad_file_is_fixed_or_moved() {
+        let dir = temp_dir("blocked");
+        std::fs::create_dir_all(dir.join("days")).unwrap();
+        let file = dir.join("days/2026-10-29.json");
+        std::fs::write(&file, "{ nope").unwrap();
+        let mut app = App::open(Some(store::Store::new(&dir)), date(29), hm(9, 0));
+        assert!(app.unreadable.is_some());
+
+        // Moved aside: starting is allowed again.
+        std::fs::remove_file(&file).unwrap();
+        app.reload_if_changed_on_disk(hm(9, 0));
+        assert!(app.unreadable.is_none() && app.tracker.is_none());
+
+        // Damaged while the Start screen is showing: blocked again.
+        std::fs::write(&file, "{ nope").unwrap();
+        app.reload_if_changed_on_disk(hm(9, 0));
+        assert!(app.unreadable.is_some());
+
+        // Repaired: the day loads.
+        let record = oee_core::DayRecord::new(hm(9, 0), hm(17, 40), vec![]);
+        store::Store::new(&dir).save_day(date(29), &record).unwrap();
+        assert!(app.reload_if_changed_on_disk(hm(9, 0)));
+        assert!(app.unreadable.is_none() && app.tracker.is_some());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_new_day_is_not_blocked_by_yesterdays_bad_file() {
+        let dir = temp_dir("next");
+        std::fs::create_dir_all(dir.join("days")).unwrap();
+        std::fs::write(dir.join("days/2026-10-29.json"), "{ nope").unwrap();
+        let mut app = App::open(Some(store::Store::new(&dir)), date(29), hm(9, 0));
+        app.roll_over_if_new_day(date(30), hm(8, 0));
+        assert!(app.unreadable.is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_past_day_that_turns_unreadable_is_not_saved_over() {
+        let dir = temp_dir("past-bad");
+        let store = store::Store::new(&dir);
+        let record = oee_core::DayRecord::new(hm(9, 0), hm(17, 40), vec![]);
+        store.save_day(date(28), &record).unwrap();
+        let mut app = App::open(Some(store::Store::new(&dir)), date(29), hm(9, 0));
+        app.open_day(date(28));
+        let file = dir.join("days/2026-10-28.json");
+        std::fs::write(&file, "{ nope").unwrap();
+
+        let open = app.past_day.as_mut().unwrap().record.as_mut().unwrap();
+        open.set_note(hm(9, 0), Some("edit".into())).unwrap();
+        app.save_past_day_if_changed();
+        app.save_past_day_if_changed();
+
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{ nope");
+        assert_eq!(app.messages.iter().filter(|m| m.contains("won't save over it")).count(), 1);
         let _ = std::fs::remove_dir_all(dir);
     }
 
