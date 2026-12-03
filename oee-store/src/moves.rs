@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use chrono::NaiveDate;
 use oee_core::TeamId;
 
-use crate::membership::{effective_date, new_member_id, Membership, Memberships, MoveError};
+use crate::membership::{effective_date, new_member_id, CycleAndTarget, Membership, Memberships, MoveError};
 use crate::settings::{AppSettings, SettingsForm};
 use crate::store::Store;
 use crate::team::{FolderChannel, MemberInfo, TeamChannel, TeamConfig};
@@ -118,12 +118,35 @@ pub fn plan_join(
         from,
         to: None,
         replaces: None,
+        // Kept only while the join waits for tomorrow: cancelling it puts these back (T-12).
+        settings_before: (from > today)
+            .then_some(CycleAndTarget { cycle_minutes: settings.core.cycle_minutes, base_target: settings.core.base_target }),
     };
     let ended = ms.join(entry, today).map_err(MoveFailure::Rule)?;
     // As saved, with the membership it replaces (T-09).
     let entry = ms.entries.last().cloned().expect("just joined");
     let settings = adopt(settings, cfg, from).map_err(MoveFailure::SettingsDontFit)?;
     Ok(JoinPlan { memberships: ms, entry, ended, settings, today })
+}
+
+/// A join worked out again just before it is saved (T-10).
+#[derive(Debug, Clone)]
+pub enum Replan {
+    /// The same as the plan the person confirmed: save it.
+    Same(JoinPlan),
+    /// The start date or the team being left changed since then (the day was
+    /// started, midnight passed, `teams.json` changed): show this one first.
+    Changed(JoinPlan),
+}
+
+/// Work out `shown` again from the files as they are now, so a plan confirmed
+/// a while ago never saves an old copy of `teams.json` or moves a started day.
+pub fn replan(store: &Store, settings: &AppSettings, shown: &JoinPlan, today: NaiveDate, nanos: u64) -> Result<Replan, MoveFailure> {
+    let folder = &shown.entry.folder;
+    let cfg = FolderChannel::new(folder).team().map_err(|e| MoveFailure::Team("Couldn't read the team".into(), e))?;
+    let fresh = plan_join(store, settings, folder, &cfg, &shown.entry.name, today, nanos)?;
+    let key = |p: &JoinPlan| (p.entry.from, p.ended.as_ref().map(|m| (m.team.clone(), m.to)));
+    Ok(if key(&fresh) == key(shown) { Replan::Same(fresh) } else { Replan::Changed(fresh) })
 }
 
 /// Mark a member's last day in their team's folder.
@@ -172,11 +195,29 @@ pub fn leave(store: &Store, today: NaiveDate, save: bool) -> Result<Membership, 
     Ok(ended)
 }
 
-/// Cancel a move that hasn't started. Returns the dropped membership and the
-/// one that carries on, if any; `None` when no move is waiting.
-pub fn cancel_move(store: &Store, today: NaiveDate, save: bool) -> Result<Option<(Membership, Option<Membership>)>, MoveFailure> {
+/// A cancelled move (T-08, T-12).
+#[derive(Debug, Clone)]
+pub struct Cancelled {
+    /// The move that was waiting.
+    pub dropped: Membership,
+    /// The membership that carries on, if the move had ended one.
+    pub reopened: Option<Membership>,
+    /// The person's settings afterwards, when they change: the staying team's
+    /// cycle time and target, or their own from before the join.
+    pub settings: Option<AppSettings>,
+}
+
+/// Cancel a move that hasn't started, and put back the cycle time and target
+/// the join replaced. `None` when no move is waiting. With `save` false
+/// nothing is written.
+pub fn cancel_move(store: &Store, today: NaiveDate, save: bool) -> Result<Option<Cancelled>, MoveFailure> {
     let mut ms = store.load_memberships().map_err(|e| MoveFailure::Data("Couldn't read teams.json".into(), e))?;
     let Some((dropped, reopened)) = ms.cancel_pending(today) else { return Ok(None) };
+    let current = store
+        .load_settings()
+        .map_err(|e| MoveFailure::Data("Couldn't read settings.json".into(), e))?
+        .unwrap_or_default();
+    let settings = settings_after_cancel(&current, &dropped, reopened.as_ref(), today).filter(|s| *s != current);
     if save {
         // Never joined: take the member out of the new team's folder.
         let member_dir = dropped.folder.join("members").join(dropped.member.as_str());
@@ -190,17 +231,45 @@ pub fn cancel_move(store: &Store, today: NaiveDate, save: bool) -> Result<Option
             }
         }
         store.save_memberships(&ms).map_err(|e| MoveFailure::Data("Couldn't save teams.json".into(), e))?;
+        if let Some(s) = &settings {
+            store.save_settings(s).map_err(|e| MoveFailure::Data("Couldn't save settings.json".into(), e))?;
+        }
     }
-    Ok(Some((dropped, reopened)))
+    Ok(Some(Cancelled { dropped, reopened, settings }))
+}
+
+/// The settings to go back to after cancelling `dropped`: the reopened team's
+/// for today if its folder can be read and they fit, else the person's own
+/// from before the join. `None` when neither is known (a move saved before T-12).
+fn settings_after_cancel(current: &AppSettings, dropped: &Membership, reopened: Option<&Membership>, today: NaiveDate) -> Option<AppSettings> {
+    let team = reopened
+        .and_then(|m| FolderChannel::new(&m.folder).team().ok())
+        .and_then(|cfg| adopt(current, &cfg, today).ok());
+    team.or_else(|| {
+        dropped.settings_before.map(|b| {
+            let mut s = current.clone();
+            s.core.cycle_minutes = b.cycle_minutes;
+            s.core.base_target = b.base_target;
+            s
+        })
+    })
 }
 
 /// Start a day: with the team's cycle time and target and the team recorded
 /// on it when `date` belongs to a team (T-04, T-08), else the local settings.
-pub fn start_day(store: &Store, date: NaiveDate, at: u32, planned: Vec<oee_core::PlannedWindow>, local: oee_core::Settings) -> oee_core::Tracker {
-    let settings = crate::publish::settings_for(store, date, local);
+/// Also says where the settings came from, to tell the person when the team
+/// folder couldn't be read (T-13).
+pub fn start_day(
+    store: &Store,
+    date: NaiveDate,
+    at: u32,
+    planned: Vec<oee_core::PlannedWindow>,
+    local: oee_core::Settings,
+) -> (oee_core::Tracker, crate::publish::TeamSettingsSource) {
+    let (settings, source) = crate::publish::team_settings_for(store, date, local);
     let mut t = oee_core::Tracker::start_day(at, planned, settings);
     t.record.team = team_for(store, date);
-    t
+    (t, source)
 }
 
 /// T-08: the team a date belongs to, if any.

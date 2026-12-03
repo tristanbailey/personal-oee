@@ -126,6 +126,70 @@ fn cancelling_a_join_made_after_leaving_does_not_rejoin_the_old_team() {
 }
 
 #[test]
+fn cancelling_a_move_puts_back_your_own_or_the_staying_teams_cycle_time_and_target() {
+    // T-12. Team A uses 40-minute blocks and a target of 10; Ben's own settings are 26 and 15.
+    let s = Sandbox::new("cancel-settings");
+    let (a, b) = (s.shared("team-a"), s.shared("team-b"));
+    s.ok("ana", MON, &["settings", "set", "--cycle", "40", "--target", "10"]);
+    s.ok("ana", MON, &["team", "create", "--folder", &a, "--name", "Team A", "--as", "Ana"]);
+    s.ok("ben", MON, &["settings", "set", "--cycle", "26", "--target", "15"]);
+    let mine = |when: &str| {
+        let r = s.ok("ben", when, &["settings", "get"])["result"].clone();
+        (r["cycle_minutes"].as_u64().unwrap(), r["target"].as_u64().unwrap())
+    };
+
+    // A first join, after starting the day: waits for tomorrow, but takes Team A's settings now.
+    s.ok("ben", "2027-01-04T09:00", &["day", "start"]);
+    s.ok("ben", "2027-01-04T10:00", &["team", "join", "--folder", &a, "--as", "Ben"]);
+    assert_eq!(mine("2027-01-04T10:00"), (40, 10));
+    // Cancelled: no team stays, so Ben's own settings come back. A dry run says so and changes nothing.
+    let v = s.ok("ben", "2027-01-04T11:00", &["--dry-run", "team", "cancel-move"]);
+    assert_eq!((v["result"]["settings"]["cycle_minutes"].as_u64(), v["result"]["settings"]["target"].as_u64()), (Some(26), Some(15)));
+    assert_eq!(mine("2027-01-04T11:00"), (40, 10));
+    s.ok("ben", "2027-01-04T11:00", &["team", "cancel-move"]);
+    assert_eq!(mine("2027-01-04T11:00"), (26, 15));
+
+    // In Team B (20-minute blocks, target 18), a move to Team A cancelled: Team B's settings come back.
+    s.ok("eli", MON, &["settings", "set", "--cycle", "20", "--target", "18"]);
+    s.ok("eli", MON, &["team", "create", "--folder", &b, "--name", "Team B", "--as", "Eli"]);
+    s.ok("ben", "2027-01-05T08:00", &["team", "join", "--folder", &b, "--as", "Ben"]);
+    s.ok("ben", "2027-01-05T09:00", &["day", "start"]);
+    s.ok("ben", "2027-01-05T10:00", &["team", "join", "--folder", &a, "--as", "Ben"]);
+    assert_eq!(mine("2027-01-05T10:00"), (40, 10));
+    s.ok("ben", "2027-01-05T11:00", &["team", "cancel-move"]);
+    assert_eq!(mine("2027-01-05T11:00"), (20, 18));
+}
+
+#[test]
+fn a_day_started_before_the_team_folder_syncs_uses_the_team_settings_last_read() {
+    // T-13. Team A moves to 40-minute blocks from Tuesday; on Tuesday morning Ben's
+    // copy of the folder isn't there yet.
+    let s = Sandbox::new("kept-settings");
+    let a = s.shared("team-a");
+    s.ok("ana", MON, &["team", "create", "--folder", &a, "--name", "Team A", "--as", "Ana"]);
+    s.ok("ben", MON, &["team", "join", "--folder", &a, "--as", "Ben"]);
+    s.ok("ana", "2027-01-04T08:30", &["team", "set", "--cycle", "40", "--target", "10"]);
+    let v = s.ok("ben", "2027-01-04T09:00", &["day", "start"]);
+    assert!(v["notices"].as_array().unwrap().iter().all(|n| !n["code"].as_str().unwrap_or("").starts_with("team_settings")));
+
+    let away = s.root.join("Dropbox-away");
+    std::fs::rename(s.root.join("Dropbox"), &away).unwrap();
+    let v = s.ok("ben", "2027-01-05T09:00", &["day", "start"]);
+    let notice = v["notices"].as_array().unwrap().iter().find(|n| n["code"] == "team_settings_kept").cloned();
+    assert!(notice.is_some(), "{}", v["notices"]);
+    let day: Value = serde_json::from_slice(&std::fs::read(s.root.join("ben/days/2027-01-05.json")).unwrap()).unwrap();
+    assert_eq!(day["cycle_minutes"], 40);
+
+    // Back, the day publishes to the team.
+    std::fs::rename(&away, s.root.join("Dropbox")).unwrap();
+    let blocks = s.ok("ben", "2027-01-05T10:00", &["block", "list"]);
+    let first = blocks["result"]["blocks"][0]["start"].as_str().unwrap().to_string();
+    let v = s.ok("ben", "2027-01-05T10:00", &["block", "note", "--block", &first, "--note", "synced"]);
+    let team = v["notices"].as_array().unwrap().iter().find(|n| n["type"] == "team").cloned().unwrap();
+    assert_eq!(team["code"], "published", "{team}");
+}
+
+#[test]
 fn leaving_sets_the_last_day_and_keeps_the_member_listed_as_former() {
     let s = Sandbox::new("leave");
     let a = s.shared("team-a");

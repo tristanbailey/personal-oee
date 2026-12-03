@@ -18,12 +18,12 @@ use std::collections::BTreeSet;
 use std::io;
 
 use chrono::NaiveDate;
-use oee_core::{Settings, Tracker, RULES_VERSION};
+use oee_core::{Settings, TeamId, Tracker, RULES_VERSION};
 use serde::{Deserialize, Serialize};
 
 use crate::membership::Memberships;
 use crate::store::{read_json, write_json, Store};
-use crate::team::{FolderChannel, SavedInputs, TeamChannel, TeamDaySummary};
+use crate::team::{FolderChannel, SavedInputs, TeamChannel, TeamConfig, TeamDaySummary, TeamSetting};
 
 /// What happened to a day's team copy.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,17 +121,93 @@ pub fn local_time_zone() -> String {
 }
 
 /// The settings a day on `date` should start with: the team's cycle time and
-/// target when the date belongs to a team whose folder can be read, otherwise
-/// `local` (which took the team's values on joining).
+/// target when the date belongs to a team, otherwise `local` (which took the
+/// team's values on joining). See [`team_settings_for`].
 pub fn settings_for(store: &Store, date: NaiveDate, local: Settings) -> Settings {
-    let Ok(ms) = store.load_memberships() else { return local };
-    let Some(m) = ms.on(date) else { return local };
+    team_settings_for(store, date, local).0
+}
+
+/// Where [`team_settings_for`] got the cycle time and target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TeamSettingsSource {
+    /// The date isn't in a team: the person's own.
+    NoTeam,
+    /// Read from the team folder just now.
+    Team,
+    /// The folder couldn't be read: the team's as last read on this machine (T-13).
+    Kept { team_name: String },
+    /// The folder couldn't be read and never has been here: the person's own.
+    Unread { team_name: String, why: String },
+}
+
+impl TeamSettingsSource {
+    /// A `(code, message)` to tell the person, when the team folder wasn't read.
+    pub fn notice(&self) -> Option<(&'static str, String)> {
+        match self {
+            TeamSettingsSource::NoTeam | TeamSettingsSource::Team => None,
+            TeamSettingsSource::Kept { team_name } => Some((
+                "team_settings_kept",
+                format!("Couldn't read {team_name}'s folder, so the day uses {team_name}'s cycle time and target as last read on this computer."),
+            )),
+            TeamSettingsSource::Unread { team_name, why } => Some((
+                "team_settings_unread",
+                format!(
+                    "Couldn't read {team_name}'s folder ({why}), so the day uses your own cycle time and target. If they differ from {team_name}'s, the day won't count for the team."
+                ),
+            )),
+        }
+    }
+}
+
+/// The settings a day on `date` should start with, and where they came from.
+/// When the team folder can't be read (not synced yet, say), the team's
+/// settings as last read on this machine (`team_settings.json`) are used, so
+/// a change the team made isn't missed (T-13).
+pub fn team_settings_for(store: &Store, date: NaiveDate, local: Settings) -> (Settings, TeamSettingsSource) {
+    let Ok(ms) = store.load_memberships() else { return (local, TeamSettingsSource::NoTeam) };
+    let Some(m) = ms.on(date) else { return (local, TeamSettingsSource::NoTeam) };
+    let with = |cfg: &TeamConfig| {
+        let s = cfg.setting_on(date);
+        Settings { cycle_minutes: s.cycle_minutes, base_target: s.base_target, ..local }
+    };
     match FolderChannel::new(&m.folder).team() {
         Ok(cfg) => {
-            let s = cfg.setting_on(date);
-            Settings { cycle_minutes: s.cycle_minutes, base_target: s.base_target, ..local }
+            remember_team_settings(store, &cfg);
+            (with(&cfg), TeamSettingsSource::Team)
         }
-        Err(_) => local,
+        Err(e) => match known_team_settings(store).teams.remove(&m.team) {
+            Some(settings) if !settings.is_empty() => {
+                let cfg = TeamConfig { id: m.team.clone(), name: m.team_name.clone(), settings, edit_window_days: 0 };
+                (with(&cfg), TeamSettingsSource::Kept { team_name: m.team_name.clone() })
+            }
+            _ => (local, TeamSettingsSource::Unread { team_name: m.team_name.clone(), why: e.to_string() }),
+        },
+    }
+}
+
+/// `team_settings.json`: each team's cycle time and target history, as last
+/// read from its folder on this machine (T-13).
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct KnownTeamSettings {
+    #[serde(default)]
+    teams: std::collections::BTreeMap<TeamId, Vec<TeamSetting>>,
+}
+
+fn known_team_settings_path(store: &Store) -> std::path::PathBuf {
+    store.root().join("team_settings.json")
+}
+
+fn known_team_settings(store: &Store) -> KnownTeamSettings {
+    read_json(&known_team_settings_path(store)).ok().flatten().unwrap_or_default()
+}
+
+/// Keep `cfg`'s settings for when its folder can't be read. Written only when
+/// they changed; a failure is ignored (the next read tries again).
+pub fn remember_team_settings(store: &Store, cfg: &TeamConfig) {
+    let mut known = known_team_settings(store);
+    if known.teams.get(&cfg.id) != Some(&cfg.settings) {
+        known.teams.insert(cfg.id.clone(), cfg.settings.clone());
+        let _ = write_json(&known_team_settings_path(store), &known);
     }
 }
 
@@ -211,6 +287,8 @@ fn try_publish(store: &Store, date: NaiveDate, today: NaiveDate, now: u32, local
         Ok(c) => c,
         Err(e) => return Published::Queued { team_name, reason: e.to_string() },
     };
+    // T-13: kept for days started while the folder can't be read.
+    remember_team_settings(store, &cfg);
     let age_days = (today - date).num_days();
     if age_days > i64::from(cfg.edit_window_days) {
         return Published::Locked { team_name, age_days, window_days: cfg.edit_window_days };
@@ -351,7 +429,7 @@ mod tests {
         ch.save_member(&MemberInfo { id: member.clone(), name: "Ana".into(), joined: date(4), left: None }).unwrap();
         let mut ms = Memberships::default();
         ms.join(
-            Membership { team, team_name: "Team A".into(), member, name: "Ana".into(), folder: shared.clone(), from: date(4), to: None, replaces: None },
+            Membership { team, team_name: "Team A".into(), member, name: "Ana".into(), folder: shared.clone(), from: date(4), to: None, replaces: None, settings_before: None },
             date(4),
         )
         .unwrap();
@@ -518,6 +596,56 @@ mod tests {
         assert!(queued(&s.store).is_empty());
         assert!(!s.store.root().join("outbox.json").exists());
         assert!(team_copy(&s, 5).is_some());
+    }
+
+    #[test]
+    fn when_the_team_folder_cant_be_read_the_last_team_settings_read_are_used_and_said() {
+        // T-13: the team moves to 40-minute blocks from the 12th.
+        let s = setup("kept");
+        let ch = FolderChannel::new(&s.shared);
+        let mut cfg = ch.team().unwrap();
+        cfg.set_from(date(12), 40, 10);
+        ch.save_team(&cfg).unwrap();
+        let local = Settings::default();
+        // Read once while the folder is there (the 11th's Start day, or any publish).
+        assert_eq!(team_settings_for(&s.store, date(11), local).1, TeamSettingsSource::Team);
+
+        // On the 12th the folder hasn't synced yet.
+        let away = s.base.join("Dropbox-away");
+        std::fs::rename(&s.shared, &away).unwrap();
+        let (got, source) = team_settings_for(&s.store, date(12), local);
+        assert_eq!((got.cycle_minutes, got.base_target), (40, 10));
+        assert_eq!(source, TeamSettingsSource::Kept { team_name: "Team A".into() });
+        let (code, msg) = source.notice().unwrap();
+        assert_eq!(code, "team_settings_kept");
+        assert!(msg.contains("Team A"), "{msg}");
+
+        // Never read on this machine: the person's own, and it says the day may not count.
+        std::fs::remove_file(s.store.root().join("team_settings.json")).unwrap();
+        let (got, source) = team_settings_for(&s.store, date(12), local);
+        assert_eq!(got, local);
+        assert!(matches!(source, TeamSettingsSource::Unread { .. }));
+        assert_eq!(source.notice().unwrap().0, "team_settings_unread");
+
+        // Not in a team, or read fine: nothing to say.
+        assert_eq!(team_settings_for(&s.store, date(1), local).1.notice(), None);
+        std::fs::rename(&away, &s.shared).unwrap();
+        assert_eq!(team_settings_for(&s.store, date(12), local).1.notice(), None);
+    }
+
+    #[test]
+    fn publishing_keeps_the_team_settings_up_to_date() {
+        // T-13: the app publishes every minute, so a change made by a teammate is kept
+        // even if Start day never ran while the folder was there.
+        let s = setup("kept-publish");
+        s.store.save_day(date(5), &worked_day()).unwrap();
+        let ch = FolderChannel::new(&s.shared);
+        let mut cfg = ch.team().unwrap();
+        cfg.set_from(date(12), 40, 10);
+        ch.save_team(&cfg).unwrap();
+        publish_day(&s.store, date(5), date(5), hm(12, 0), Settings::default(), &who());
+        std::fs::rename(&s.shared, s.base.join("Dropbox-away")).unwrap();
+        assert_eq!(settings_for(&s.store, date(12), Settings::default()).cycle_minutes, 40);
     }
 
     #[test]

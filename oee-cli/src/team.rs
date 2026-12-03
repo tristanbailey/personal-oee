@@ -247,12 +247,14 @@ fn leave(ctx: &Context) -> Result<Reply, CliError> {
 fn cancel_move(ctx: &Context) -> Result<Reply, CliError> {
     let o = open(ctx, true)?;
     let saved = !ctx.dry_run;
-    let (dropped, reopened) = moves::cancel_move(&o.store, ctx.now.date, saved)
+    let c = moves::cancel_move(&o.store, ctx.now.date, saved)
         .map_err(move_err)?
         .ok_or_else(|| CliError::new(Exit::NotFound, "no_pending_move", "There is no move waiting to start."))?;
     Ok(json!({
-        "cancelled": membership_json(&dropped),
-        "staying_in": reopened.as_ref().map(membership_json),
+        "cancelled": membership_json(&c.dropped),
+        "staying_in": c.reopened.as_ref().map(membership_json),
+        // T-12: the cycle time and target put back, or null when they don't change.
+        "settings": c.settings.map(|s| json!({ "cycle_minutes": s.core.cycle_minutes, "target": s.core.base_target })),
         "saved": saved,
     })
     .into())

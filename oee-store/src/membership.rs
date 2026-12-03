@@ -32,6 +32,17 @@ pub struct Membership {
     /// join, a join after leaving, and entries saved before T-09.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaces: Option<MemberId>,
+    /// T-12: the person's own cycle time and target before this join, kept
+    /// while it waits to start so cancelling it can put them back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings_before: Option<CycleAndTarget>,
+}
+
+/// The two settings a team decides for its members.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CycleAndTarget {
+    pub cycle_minutes: u32,
+    pub base_target: u32,
 }
 
 impl Membership {
@@ -208,6 +219,7 @@ mod tests {
             from: date(from),
             to: None,
             replaces: None,
+            settings_before: None,
         }
     }
 

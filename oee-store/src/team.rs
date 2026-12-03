@@ -15,6 +15,7 @@
 //! and a file that can't be read yet (an online-only placeholder) is reported
 //! as not here yet, never as an empty day.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -219,6 +220,9 @@ pub trait TeamChannel {
     fn withdraw(&self, member: &MemberId, date: NaiveDate) -> io::Result<bool>;
     /// Every readable summary dated `from..=to`, oldest first.
     fn fetch(&self, from: NaiveDate, to: NaiveDate) -> io::Result<Fetched>;
+    /// Each member's latest published date, from what is there without
+    /// reading any day (T-11). Members with nothing published are left out.
+    fn last_published(&self) -> io::Result<BTreeMap<MemberId, NaiveDate>>;
 }
 
 /// A team in a shared folder (option C).
@@ -355,6 +359,20 @@ impl TeamChannel for FolderChannel {
         out.not_ready.sort();
         Ok(out)
     }
+
+    fn last_published(&self) -> io::Result<BTreeMap<MemberId, NaiveDate>> {
+        let mut out = BTreeMap::new();
+        for id in self.member_ids()? {
+            let Ok(dir) = fs::read_dir(self.member_dir(&id).join("days")) else {
+                continue;
+            };
+            let last = dir.flatten().filter_map(|e| e.file_name().to_str().and_then(day_file_date)).max();
+            if let Some(d) = last {
+                out.insert(id, d);
+            }
+        }
+        Ok(out)
+    }
 }
 
 #[cfg(test)]
@@ -465,6 +483,25 @@ mod tests {
         let got = ch.fetch(date(1), date(31)).unwrap();
         assert_eq!(got.summaries.iter().map(|s| s.date).collect::<Vec<_>>(), [date(4)]);
         assert_eq!(got.not_ready, [days.join("2027-01-07.json")]);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn last_published_comes_from_file_names_without_opening_them() {
+        // T-11: the Team tab asks this every few seconds, so no file is read.
+        let dir = temp("last");
+        let ch = FolderChannel::create(&dir, &TeamConfig::new(team_id(), "Team A", date(4), 20, 20)).unwrap();
+        ch.publish(&summary("ana-1", 4, 15)).unwrap();
+        ch.publish(&summary("ana-1", 6, 15)).unwrap();
+        ch.publish(&summary("ben-1", 5, 15)).unwrap();
+        let days = dir.join("members/ana-1/days");
+        // Not downloaded yet, so unreadable: it is still there, so it counts.
+        fs::write(days.join("2027-01-09.json"), b"").unwrap();
+        fs::write(days.join("2027-01-20 (Ben's conflicted copy).json"), b"{}").unwrap();
+        fs::create_dir_all(dir.join("members/cai-1")).unwrap();
+        let last = ch.last_published().unwrap();
+        let get = |m: &str| last.get(&MemberId::new(m).unwrap()).copied();
+        assert_eq!((get("ana-1"), get("ben-1"), get("cai-1")), (Some(date(9)), Some(date(5)), None));
         let _ = fs::remove_dir_all(dir);
     }
 

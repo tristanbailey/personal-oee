@@ -499,6 +499,7 @@ pub fn schema_for(name: &str) -> Option<Value> {
         "team cancel-move" => object(&[
             ("cancelled", json!({ "type": "object", "description": "the membership that was waiting" })),
             ("staying_in", json!({ "type": ["object", "null"] })),
+            ("settings", json!({ "type": ["object", "null"], "description": "cycle_minutes and target put back: the staying team's, or yours from before the join; null when unchanged" })),
             ("saved", json!({ "type": "boolean" })),
         ]),
         "team status" => object(&[

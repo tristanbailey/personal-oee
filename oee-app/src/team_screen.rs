@@ -105,15 +105,90 @@ pub fn build(store: &Store, monday: NaiveDate, today: NaiveDate, local: Settings
     };
     let today_report = if (monday..=sunday).contains(&today) { team_report(&ch, today, today).ok() } else { None };
     let infos = ch.members().unwrap_or_default();
-    let published = ch.fetch(NaiveDate::MIN, NaiveDate::MAX).map(|f| f.summaries).unwrap_or_default();
+    // T-11: from file names only; the tab rebuilds every few seconds.
+    let published = ch.last_published().unwrap_or_default();
     TeamState::Ready(Box::new(view(&report, today_report.as_ref(), &infos, &published, today, local, ms.pending(today))))
+}
+
+/// Figures the tab shows, and which week and build they came from.
+pub struct Loaded {
+    pub at: std::time::Instant,
+    pub monday: NaiveDate,
+    generation: u64,
+    pub state: TeamState,
+}
+
+/// T-11: builds the Team tab on a background thread, because the team folder
+/// may be slow to read (a sync folder fetching a file, a network drive). The
+/// window keeps showing the last figures until new ones arrive.
+#[derive(Default)]
+pub struct TeamLoader {
+    shown: Option<Loaded>,
+    /// The build in flight: its week, its generation, and where it will send the result.
+    job: Option<(NaiveDate, u64, std::sync::mpsc::Receiver<TeamState>)>,
+    /// Raised by [`TeamLoader::invalidate`]; figures from an older one are rebuilt.
+    generation: u64,
+}
+
+impl TeamLoader {
+    /// The figures shown are out of date (a join, a move, a leave): rebuild them.
+    pub fn invalidate(&mut self) {
+        self.generation += 1;
+    }
+
+    /// The last figures built, if any.
+    pub fn shown(&self) -> Option<&Loaded> {
+        self.shown.as_ref()
+    }
+
+    /// Take a finished build, and start one when the figures shown are for
+    /// another week, invalidated, or older than `max_age`. Never waits.
+    /// `data` is the data folder, or `None` when there is none.
+    pub fn poll(&mut self, data: Option<&std::path::Path>, monday: NaiveDate, today: NaiveDate, local: Settings, max_age: std::time::Duration) {
+        use std::sync::mpsc::TryRecvError;
+        if let Some((m, g, rx)) = self.job.take() {
+            match rx.try_recv() {
+                Ok(state) => self.shown = Some(Loaded { at: std::time::Instant::now(), monday: m, generation: g, state }),
+                Err(TryRecvError::Empty) => self.job = Some((m, g, rx)),
+                Err(TryRecvError::Disconnected) => {}
+            }
+        }
+        let fresh = self
+            .shown
+            .as_ref()
+            .is_some_and(|s| s.monday == monday && s.generation == self.generation && s.at.elapsed() < max_age);
+        let running = self.job.as_ref().is_some_and(|(m, g, _)| *m == monday && *g == self.generation);
+        if fresh || running {
+            return;
+        }
+        let Some(root) = data.map(std::path::Path::to_path_buf) else {
+            self.shown = Some(Loaded { at: std::time::Instant::now(), monday, generation: self.generation, state: TeamState::NoTeam });
+            return;
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            // The receiver may be gone (another week was picked): nothing to do then.
+            let _ = tx.send(build(&Store::new(root), monday, today, local));
+        });
+        self.job = Some((monday, self.generation, rx));
+    }
+
+    /// Wait for the build in flight and take it (tests only).
+    #[cfg(test)]
+    pub fn wait(&mut self) {
+        if let Some((m, g, rx)) = self.job.take() {
+            if let Ok(state) = rx.recv() {
+                self.shown = Some(Loaded { at: std::time::Instant::now(), monday: m, generation: g, state });
+            }
+        }
+    }
 }
 
 fn view(
     r: &TeamReport,
     today_report: Option<&TeamReport>,
     infos: &[oee_store::team::MemberInfo],
-    published: &[oee_store::team::TeamDaySummary],
+    published: &std::collections::BTreeMap<oee_core::MemberId, NaiveDate>,
     today: NaiveDate,
     local: Settings,
     moving: Option<&oee_store::membership::Membership>,
@@ -152,7 +227,7 @@ fn view(
                 None if i.joined > today => format!("Joins {}", short(i.joined)),
                 None => format!("Joined {}", short(i.joined)),
             };
-            let last = published.iter().filter(|s| s.member == i.id).map(|s| s.date).max();
+            let last = published.get(&i.id).copied();
             PersonLine {
                 name: i.name.clone(),
                 status,
@@ -500,6 +575,42 @@ mod tests {
     }
 
     #[test]
+    fn the_loader_builds_off_the_window_thread_and_rebuilds_only_when_needed() {
+        // T-11.
+        let dir = std::env::temp_dir().join(format!("oee-app-team-loader-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let five = std::time::Duration::from_secs(5);
+        let mut l = TeamLoader::default();
+
+        // The first poll starts a build and returns without it.
+        l.poll(Some(&dir), date(4), date(6), Settings::default(), five);
+        assert!(l.job.is_some());
+        l.wait();
+        assert_eq!(l.shown().map(|s| (&s.state, s.monday)), Some((&TeamState::NoTeam, date(4))));
+
+        // Fresh: nothing new started.
+        l.poll(Some(&dir), date(4), date(6), Settings::default(), five);
+        assert!(l.job.is_none());
+
+        // Invalidated (a join, say): rebuilt, and the old figures stay shown meanwhile.
+        l.invalidate();
+        l.poll(Some(&dir), date(4), date(6), Settings::default(), five);
+        assert!(l.job.is_some() && l.shown().is_some());
+        l.wait();
+
+        // Another week: rebuilt for that week.
+        l.poll(Some(&dir), date(11), date(6), Settings::default(), five);
+        assert_eq!(l.job.as_ref().map(|(m, _, _)| *m), Some(date(11)));
+        l.wait();
+        assert_eq!(l.shown().unwrap().monday, date(11));
+
+        // No data folder: no team, straight away.
+        let mut none = TeamLoader::default();
+        none.poll(None, date(4), date(6), Settings::default(), five);
+        assert_eq!(none.shown().map(|s| &s.state), Some(&TeamState::NoTeam));
+    }
+
+    #[test]
     fn the_tab_shows_the_same_numbers_as_the_team_report() {
         let base = std::env::temp_dir().join(format!("oee-app-team-screen-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
@@ -517,7 +628,7 @@ mod tests {
         let store = Store::new(base.join("data"));
         let mut ms = Memberships::default();
         ms.join(
-            Membership { team, team_name: "Team A".into(), member: MemberId::new("ana-1").unwrap(), name: "Ana".into(), folder: shared.clone(), from: date(1), to: None, replaces: None },
+            Membership { team, team_name: "Team A".into(), member: MemberId::new("ana-1").unwrap(), name: "Ana".into(), folder: shared.clone(), from: date(1), to: None, replaces: None, settings_before: None },
             date(1),
         )
         .unwrap();
