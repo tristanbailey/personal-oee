@@ -388,6 +388,117 @@ mod tests {
         }
     }
 
+    /// Drives the real Team tab with pointer and keyboard events, finding
+    /// widgets by their accessibility labels, as a person would.
+    struct Screen {
+        ctx: egui::Context,
+        state: TeamState,
+        form: TeamForm,
+        time: f64,
+        nodes: Vec<egui::accesskit::Node>,
+    }
+
+    impl Screen {
+        fn new(state: TeamState) -> Self {
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            let mut s = Self { ctx, state, form: TeamForm::default(), time: 0.0, nodes: Vec::new() };
+            s.frame(Vec::new());
+            s
+        }
+
+        /// One frame with `events`. Returns what the tab asked the app to do.
+        fn frame(&mut self, events: Vec<egui::Event>) -> Option<TeamAction> {
+            self.time += 0.05;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, 560.0))),
+                time: Some(self.time),
+                events,
+                ..Default::default()
+            };
+            let (state, form) = (&self.state, &mut self.form);
+            let mut act = None;
+            let out = self.ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| act = show(ui, state, date(4), form));
+            });
+            self.nodes = out.platform_output.accesskit_update.map(|u| u.nodes.into_iter().map(|(_, n)| n).collect()).unwrap_or_default();
+            act
+        }
+
+        fn find(&self, pick: impl Fn(&egui::accesskit::Node) -> bool) -> &egui::accesskit::Node {
+            self.nodes.iter().find(|n| pick(n)).expect("no such widget on screen")
+        }
+
+        fn button(&self, label: &str) -> &egui::accesskit::Node {
+            self.find(|n| n.role() == egui::accesskit::Role::Button && n.name() == Some(label))
+        }
+
+        fn has_button(&self, label: &str) -> bool {
+            self.nodes.iter().any(|n| n.role() == egui::accesskit::Role::Button && n.name() == Some(label))
+        }
+
+        /// Press and release the mouse on the middle of `node`. Returns any action.
+        fn click_node(&mut self, pick: impl Fn(&egui::accesskit::Node) -> bool) -> Option<TeamAction> {
+            let b = self.find(pick).bounds().expect("bounds");
+            let pos = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+            let press = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            let a = self.frame(vec![egui::Event::PointerMoved(pos), press(true)]);
+            let b = self.frame(vec![press(false)]);
+            let c = self.frame(Vec::new());
+            a.or(b).or(c)
+        }
+
+        fn click(&mut self, label: &str) -> Option<TeamAction> {
+            let label = label.to_string();
+            self.click_node(move |n| n.role() == egui::accesskit::Role::Button && n.name() == Some(label.as_str()))
+        }
+
+        /// Click into the `nth` text field from the top and type `text`.
+        fn type_into(&mut self, nth: usize, text: &str) {
+            let mut fields: Vec<_> = self.nodes.iter().filter(|n| n.role() == egui::accesskit::Role::TextInput).filter_map(|n| n.bounds()).collect();
+            fields.sort_by(|a, b| a.y0.total_cmp(&b.y0));
+            let b = fields[nth];
+            self.click_node(move |n| n.role() == egui::accesskit::Role::TextInput && n.bounds() == Some(b));
+            self.frame(vec![egui::Event::Text(text.into())]);
+            self.frame(Vec::new());
+        }
+    }
+
+    #[test]
+    fn next_on_the_team_picker_can_be_clicked_once_both_fields_are_filled() {
+        let mut s = Screen::new(TeamState::NoTeam);
+        assert_eq!(s.click("Join a team…"), None);
+        assert!(s.form.open, "the picker opened");
+
+        // Nothing typed: Next is shown but disabled, and clicking it does nothing.
+        assert!(s.button("Next").is_disabled());
+        assert_eq!(s.click("Next"), None);
+
+        // Only the folder: still disabled.
+        s.type_into(0, "~/Dropbox/team-a");
+        assert_eq!(s.form.folder, "~/Dropbox/team-a");
+        assert!(s.button("Next").is_disabled(), "disabled until the name is typed too");
+
+        // Both: Next works and asks the app to check the folder.
+        s.type_into(1, "Ana");
+        assert_eq!(s.form.name, "Ana");
+        assert!(!s.button("Next").is_disabled());
+        assert_eq!(s.click("Next"), Some(TeamAction::Check));
+
+        // The app checks the folder and keeps a plan: the warning and Join team show.
+        let base = std::env::temp_dir().join(format!("oee-app-picker-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let cfg = TeamConfig::new(TeamId::new("team-a").unwrap(), "Team A", date(1), 20, 20);
+        FolderChannel::create(base.join("team-a"), &cfg).unwrap();
+        let store = Store::new(base.join("data"));
+        let settings = oee_store::settings::AppSettings::default();
+        s.form.plan = Some(oee_store::moves::plan_join(&store, &settings, &base.join("team-a"), &cfg, "Ana", date(4), 1).unwrap());
+        s.frame(Vec::new());
+        assert!(!s.has_button("Next"));
+        assert_eq!(s.click("Join team"), Some(TeamAction::Join));
+        let _ = std::fs::remove_dir_all(base);
+    }
+
     #[test]
     fn the_tab_shows_the_same_numbers_as_the_team_report() {
         let base = std::env::temp_dir().join(format!("oee-app-team-screen-{}", std::process::id()));
