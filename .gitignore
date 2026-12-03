@@ -3,3 +3,6 @@
 dist
 examples/*/ui.json
 examples/*/.lock
+
+# Separate repo: react-oee has its own git history
+/react-oee/

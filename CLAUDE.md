@@ -30,7 +30,7 @@ The app keeps today's day in memory and saves on change; it also reloads if the 
 
 ## Rules
 
-- **Versioning (NFR-003):** every completed change raises the patch version in the same commit via `scripts/bump-version.sh` (edits `Cargo.toml` and `scripts/bundle.sh`). Never bump minor or major; the owner decides.
+- **Versioning (NFR-003):** every completed change to code raises the patch version in the same commit via `scripts/bump-version.sh` (edits `Cargo.toml` and `scripts/bundle.sh`). Code means anything that changes the built app or CLI: Rust source, dependencies, the bundle script. A change with no new code (docs, plans, README, notes) does not bump. Never bump minor or major; the owner decides.
 - Run `cargo test` before committing. Commit only when asked.
 - `personal-oee-prd.md` in the repo root is an untracked scratch file; leave it out of commits (use `git add -u`).
 - Use a throwaway data folder (`OEE_DATA_DIR`, `--data-dir`) for experiments, not the real one in `~/Library/Application Support/PersonalOEE/`.

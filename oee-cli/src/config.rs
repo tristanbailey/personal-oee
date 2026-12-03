@@ -182,6 +182,7 @@ fn settings_json(s: &AppSettings) -> Value {
         "end": hhmm(s.core.default_end),
         "target": s.core.base_target,
         "cycle_minutes": s.core.cycle_minutes,
+        "max_points": s.core.max_points(),
         "shortcut": shortcut_json(&s.shortcut),
         "goal": { "enabled": s.goal.enabled, "percent": s.goal.percent },
     })
@@ -237,7 +238,9 @@ pub fn run_settings(ctx: &Context, cmd: &SettingsCommand) -> Result<Reply, CliEr
             };
             let mut v = settings_json(&new);
             v["saved"] = json!(saved);
-            Ok(v.into())
+            // FR-046a, D-63: warned about, never refused.
+            let notices = crate::team::target_warning(new.core.base_target, new.core.max_points()).into_iter().collect();
+            Ok(Reply { result: v, notices })
         }
     }
 }

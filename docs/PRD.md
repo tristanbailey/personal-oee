@@ -116,6 +116,7 @@ _All lost time is a time loss (FR-023), so every category reduces Availability t
 - **FR-045** — **Holiday rule:** a day with **nothing logged at all** (the timer never started) counts as a **holiday**. All values show **0**, the maths is **skipped**, and the day is excluded from weekly figures (FR-052).
 - **FR-045a** — **Zero-work day:** a day with time logged but **0 Work points**, such as a full day of System Down, is a **0% working day**, not a holiday. **All values** (Availability, Efficiency, Quality, OEE) show **0**. The day **counts** in weekly figures: its minutes and target are added to the week's totals.
 - **FR-046** — **Efficiency** (the Performance factor) uses a daily constant: **target Work points per day**, with a default of **20**.
+- **FR-046a** — **Target and cycle time go together.** The target is a number of Work points, and a point is one block, so a change of cycle time usually needs a new target. Next to the target, Settings shows the **most points possible in a normal day**: the whole blocks between the default start and finish (26 at 20 minutes, 13 at 40). A target above that gets a **warning that it can't be reached in a normal day**, but it is **still saved**: the person (or, for a team, the team) decides. Changing the cycle time does not change the target by itself.
 - **FR-047** — On a day with extra time, from an **early start or a late finish**, the target **rises by 1 point per extra 20 minutes**. For example, starting at 08:40 and finishing at 18:20 (+60 min) gives a target of 23.
 - **FR-047a** — On a **shorter** day, from a **late start or an early finish**, the target **drops by 1 point per 20 minutes missed**. For example, 09:20–17:00 (−60 min) gives a target of 17. Part-blocks don't count either way, and gains and losses net off (08:40–17:20 stays at 20).
 - **FR-048** — Efficiency **can exceed 100%**. When it does, the day gets an **over-capacity flag**.
@@ -161,7 +162,7 @@ _Speed, privacy, offline use, platforms._
 
 - **NFR-001** — Desktop application written in **Rust**.
 - **NFR-002** — Must register a **system-wide keyboard shortcut** (FR-011a).
-- **NFR-003** — **Versioning.** The version lives in the workspace `Cargo.toml` (shown by `office-oee version`) and in the app bundle (`scripts/bundle.sh`). After each future task or change is completed, **raise the patch number by 0.0.1** (1.0.0 → 1.0.1 → 1.0.2) in the same commit; `scripts/bump-version.sh` does it. A minor or major release (1.1.0, 2.0.0) is decided by the owner and is never made automatically. The saved-file format (`data_format`) has its own number and changes only when the file layout does.
+- **NFR-003** — **Versioning.** The version lives in the workspace `Cargo.toml` (shown by `office-oee version`) and in the app bundle (`scripts/bundle.sh`). After each future task or change to code is completed, **raise the patch number by 0.0.1** (1.0.0 → 1.0.1 → 1.0.2) in the same commit; `scripts/bump-version.sh` does it. Code means anything that changes the built app or CLI (Rust source, dependencies, the bundle script). A change with no new code, such as docs or plans, leaves the version as it is. A minor or major release (1.1.0, 2.0.0) is decided by the owner and is never made automatically. The saved-file format (`data_format`) has its own number and changes only when the file layout does.
 
 ## 7. Data Model (draft)
 _Entities and key fields._
@@ -277,3 +278,5 @@ _Weekly totals: 2,600 day min, 550 planned, 400 downtime, 74 points against a ta
 - 2026-10-26 — Shorter day drops the target by 1 per 20 minutes missed (FR-047a); engine updated
 - 2026-11-01 — Weekly OEE goal, status and streak (FR-054)
 - 2026-11-01 — Versioning rule: patch version +0.0.1 after each completed change; the owner decides bigger releases (NFR-003)
+- 2026-12-03 — Target set together with the cycle time; Settings shows the most points possible and warns, without refusing, when the target is above it (FR-046a)
+- 2026-12-03 — Versioning rule: only changes to code raise the patch version; docs-only changes don't (NFR-003)

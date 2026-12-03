@@ -1,0 +1,172 @@
+# Personal OEE for teams: plan
+
+**Status:** proposed, not built. **Last updated:** 2026-12-03
+**Scope:** (1) team figures pooled from each member's days; (2) later, a dashboard that shows several teams side by side. Figures are **never** pooled across teams.
+**Version:** team work is a minor release, chosen by the owner (NFR-003). The first commit with team code sets the version to **1.1.0** by hand (`Cargo.toml` and `scripts/bundle.sh`; `bump-version.sh` only raises the patch). Later team tasks raise the patch as usual: 1.1.1, 1.1.2, and so on.
+
+Each task has an ID (T-xx) and a "Done when" check, as in `DESKTOP_BACKLOG.md`.
+
+---
+
+## Decisions so far
+
+| Question | Answer | What it means |
+|---|---|---|
+| Are members on one office network? | No | No LAN-only design (no Bonjour hub, no peer-to-peer on the local network) |
+| Who sees team figures? | Members; one of them reports to management | The app gets a team view and the CLI gives a report to pass on. "Lead" is not a role in the app (T-Q9) |
+| Same cycle time across a team? | Yes, for now | The team sets the cycle time and the target together; members' apps follow both |
+| Target when the cycle time changes? | The team sets a new target with it | Team settings show the most points possible in a normal day and warn, but still save, when the target is above it (PRD FR-046a, D-63) |
+| Can it run as a service? | Yes | A small server is allowed when it's needed |
+| T-Q1 Who sees each member's figures? | Everyone in the team | Every member sees team totals and each member's figures |
+| T-Q2 Can a member keep a day private? | No | Every worked day is published. Only days with nothing logged (holidays) are left out |
+| T-Q3 How long can a published day be changed? | Set per team, 14 days by default (T-Q8) | `team.json` holds `edit_window_days`. Changes to older days stay local and aren't published |
+| T-Q4 Which date does a day count under? | The member's local date | The summary records the member's time zone |
+| T-Q5 What happens when a member leaves? | Their days are kept; they're shown as a former member | `team leave` marks the member as left. Past team figures don't change |
+| T-Q6 Which sync service? | Any folder; test on Dropbox first (T-Q10) | `FolderChannel` takes a path. A team uses one service between them |
+| T-Q9 Is the lead a role in the app? | No | Whoever takes the reports to management just uses the Team screen and `team report`. Any member can change team settings. Revisit if that causes trouble |
+| T-Q7 Rules change in a new version? | Rescore days inside the edit window | Older summaries keep the rules they were made with, so reports already sent don't change |
+| Can a member move team? | Yes, picked in the app; one team per day; takes effect today if today hasn't started (T-Q11), otherwise the next day | Past days stay with the old team and don't change. See "Moving to another team" |
+
+## Options considered
+
+| Option | Verdict |
+|---|---|
+| A. One app is the hub, others send to it | **No.** Laptops sleep and travel; members aren't on one network; the role is hard to hand over |
+| B. Every app holds all team data | **No.** Every laptop keeps everyone's data; peer discovery across networks is hard; nothing we want needs it |
+| C. Shared synced folder (iCloud Drive, Dropbox, OneDrive, Google Drive) | **Start here.** Almost no new code, because storage is already files. The folder share decides who is in the team |
+| D. Small team server | **Move here when needed**: the multi-team dashboard, proper sign-in, or a folder that isn't reliable enough |
+| E. Apps stay local; a sync layer sends to a "team channel" whose back end is C or D | **Chosen.** Build the channel once, back it with C, swap to D later |
+
+Things that make this easy: each day file has **one writer**, so team data keyed by (team, member, date) never needs merging, and `oee-core` has no I/O, so a server or dashboard can link it and score with the same rules.
+
+## What a member shares
+
+Each member publishes one **team day summary** per worked day. It is the day's `DayInputs` (`oee-core/src/metrics.rs`) plus who and when:
+
+```rust
+pub struct TeamDaySummary {
+    pub team: TeamId,
+    pub member: MemberId,      // random id made on joining, new for each team; display name in member.json
+    pub date: NaiveDate,       // the member's local date (T-Q4)
+    pub time_zone: String,     // IANA name, e.g. "Europe/London"
+    pub revision: u32,         // +1 each time the member's day changes; higher wins
+    pub cycle_minutes: u32,    // must equal the team's
+    pub rules_version: u32,    // new constant in oee-core, raised when scoring rules change (T-Q7)
+    pub app_version: String,
+    pub inputs: DayInputs,     // minutes, loss minutes by category, work, rework, target
+}
+```
+
+**Not shared:** block notes, stop start/end times, per-block edits, `ui.json`, settings. The raw day file never leaves the machine.
+
+A day with nothing logged (a holiday) is not published, so it drops out of team figures the way it drops out of weekly ones (FR-052). Every other day is published; there is no private-day option (T-Q2).
+
+**Edit window (T-Q3).** `team.json` holds `edit_window_days`, 14 by default, and any member can change it. A change to a day inside the window is published with a higher revision. A change to an older day is saved locally as now, but not published, and the app says the team copy is locked.
+
+**Rules changes (T-Q7).** When the app starts with a higher `rules_version` than its last published summaries, it republishes the days still inside the edit window. Older summaries keep their `rules_version`, and reports show it when a week mixes versions.
+
+## Team figures
+
+- **Pool, then score.** Team day and team week figures add up members' `DayInputs` and then apply the formulas once, just like the week (FR-051, `week::week_report`). Never average members' OEE.
+- **One cycle time and one target.** `team.json` holds the cycle time and the base target. On joining, the app uses both. Each summary's `inputs.target_points` comes from the team's target on that date. A summary whose `cycle_minutes` differs is not published, and the app says why. Reports skip and list any that turn up anyway.
+- Target points already differ by day length (FR-047) and pool correctly as they are.
+
+## Moving to another team
+
+A member picks their team in the app. They are in one team on any date, or in none (personal use only).
+
+- **When a move takes effect (T-Q11).** If today's day hasn't been started, the move takes effect today and today counts for the new team. If it has been started (today's day file exists), the move takes effect the next day and today stays with the current team.
+- **The app warns before confirming**, naming the date the move starts: "From <date> your days count for <new team>. Days before that stay with <old team> and won't change." A move that starts tomorrow is shown as pending until midnight and can be cancelled.
+- **Past days stay where they were.** Days up to the move stay published to the old team, and their team copy is frozen when the move takes effect, even if the old team's edit window is still open. Editing one of those days changes only the member's own copy.
+- **The day file records its team.** At Start day the app writes the day's `team` (team id and member id) into the day file, the way `scored_with` records the settings. A day without `team` (every day before this feature, and days with no team) is never published. New field, `#[serde(default)]`, so old files still load.
+- **The new team's cycle time and target start with the new team.** The first day in the new team uses that team's settings. Earlier days keep their own (`cycle_minutes` is already stored per day).
+- **The old team sees a former member** from the move date (T-Q5). The new team sees a new member from the move date, with no history before it.
+- **Membership history is kept locally** in `teams.json` in the data folder: one entry per team with team id, member id, folder (or server), `from` and `to` dates. `team_for(date)` looks up which team a date belongs to and is used when building past-day views.
+
+## Keeping teams apart
+
+Make pooling across teams something the code can't do, not just something the screen doesn't show:
+
+- `TeamId` is part of every key: one folder per team (C), one tenant per team (D).
+- The pooling function takes one team: `TeamAggregate::new(team, summaries)` returns an error if any summary belongs to another team.
+- No command, endpoint or screen takes a list of teams and returns one figure.
+- The multi-team dashboard draws N separate team panels, each computed on its own. There is no combined total, average or ranking.
+- A member is in **one team per day**, so a day can only ever count for one team.
+- A member gets a new `MemberId` in each team they join. Nothing links their rows in one team to their rows in another.
+- (D) The dashboard holds one read token per team rather than one token that can read everything.
+
+## The team channel
+
+```rust
+pub trait TeamChannel {
+    fn publish(&self, summary: &TeamDaySummary) -> Result<()>;
+    fn fetch(&self, team: &TeamId, from: NaiveDate, to: NaiveDate) -> Result<Vec<TeamDaySummary>>;
+    fn team(&self, team: &TeamId) -> Result<TeamConfig>;   // name, cycle_minutes, base_target, version
+}
+```
+
+The app publishes after `save_if_changed` writes today's day file, and whenever a past day is edited. Publishing does not stop the app working: if the channel is unavailable, a queue in the data folder holds pending summaries until it's back.
+
+### C: folder back end
+
+```
+<shared folder>/
+  team.json                     # team id, name, cycle_minutes and base_target (+ any pending change and its date), edit_window_days, data_format
+  members/<member-id>/
+    member.json                 # display name, joined date, left date (if any)
+    days/YYYY-MM-DD.json        # TeamDaySummary
+```
+
+- Each member writes **only** their own `members/<member-id>/`, so the sync service never sees two writers on one file.
+- Writes use the existing write-to-temp-then-rename.
+- Readers skip anything that isn't `days/YYYY-MM-DD.json` (for example Dropbox "conflicted copy" files or temporary files).
+- iCloud and OneDrive may keep only a placeholder until a file is opened. Treat a file that can't be read yet as "not here yet", never as an empty day.
+- Any sync service works, because the channel only needs a folder path. A team must all use the same one (T-Q6).
+- Weaknesses accepted for now: anyone with the folder can write in anyone's sub-folder or edit `team.json`. D fixes both.
+
+**Dropbox first (T-Q10).** The first team folder is `~/Dropbox/Apps/personal-oee/`, shared in Dropbox with the team. Things to handle and test there:
+- "Conflicted copy" files and `.DS_Store`: skipped by the file-name rule above.
+- Online-only files (Dropbox's on-demand sync): a summary may not be downloaded yet. Treat a file that can't be read as "not here yet" and retry later.
+- Each member's Dropbox path may differ, so the app stores the folder path per member in `teams.json`, never in `team.json`.
+- Check that a folder created by hand inside `Apps/` can be shared like any other folder. If not, move it out of `Apps/`; nothing in the code depends on the location.
+
+### D: server back end (later)
+
+- New crate `oee-server` links `oee-core`. It is an HTTP JSON API with one tenant per team and the same `TeamChannel` operations.
+- Members sign in with a per-member token issued by an invite; the dashboard and anyone reporting to management get read tokens per team.
+- Hosted on a small VM or a Mac mini, with backups.
+- Moving from C: the server reads an existing team folder once, then members point their apps at the server.
+
+## Who sees what
+
+Everyone in a team sees the team totals **and** each member's figures (T-Q1). Notes, stop times and edits are still never shared.
+
+- **Members:** a Team screen in the app with team day and team week figures, the loss breakdown, and a row per member. Former members appear in past weeks, marked as former (T-Q5).
+- **Whoever reports to management:** the same Team screen, plus `office-oee team report --team <id> --week [--text|--json|--csv]` with per-member rows. The CLI already produces reports for agents, so they or their agent can build a weekly report from it. There is no lead role: every member gets the same screens and commands.
+- **Team settings:** any member can change the edit window (applies at once) or the cycle time and target. Cycle time and target change together and apply from the next day for everyone, so no day changes part-way; summaries are checked against the cycle time in force on their date. As in the app's Settings (D-63), the most points possible in a normal day is shown next to the target, and a target above it is warned about but allowed.
+
+## Tasks
+
+### Phase 1: team pooling on a shared folder (C)
+
+- [x] T-01 `oee-core`: `TeamId`, `MemberId`, `TeamDaySummary`, `TeamAggregate` (one team only, refuses mismatched cycle). Done when: pooling 3 members' Appendix A days gives the same figures as summing them by hand, and a summary from another team is an error. *Status: done in `oee-core/src/team.rs` (1.1.0). The core type is `TeamDay<D>`, generic over the date so `oee-core` stays without a date library; the saved summary with time zone and app version belongs to the store (T-02). `TeamAggregate::new` refuses another team's day, keeps the highest revision of a member's date, and skips and lists a day whose cycle time isn't the team's on that date. Figures: `pooled`, `by_member`, `grouped` (per day or per week) and `rules_versions`. 9 tests in `oee-core/tests/team.rs`.*
+- [x] T-02 `oee-store`: `TeamChannel` trait and `FolderChannel`, plus `team.json` and `member.json` read and write. Done when: two temporary data folders that share one team folder each see the other's summaries. *Status: done in `oee-store/src/team.rs` (1.1.1). A channel is one team's folder, so its methods take no team id: `team`, `save_team`, `members`, `save_member`, `publish`, `fetch(from, to)`. `fetch` returns the readable summaries and, separately, day files that can't be read yet (`not_ready`), which are never treated as empty days. `team.json` keeps the cycle time and target as a dated list (`TeamSetting`), so a pending change and past settings are both known. Saved summaries name each loss category. 9 tests, including sync leftovers (conflicted copies, `.DS_Store`, temp files, a placeholder file) and two data folders sharing one team folder.*
+- [x] T-03 CLI: `team create`, `team join <folder>`, `team leave`, `team status`, `team set` (cycle time and target from the next day, with the D-63 warning; edit window), plus entries in `catalogue.rs` and `CLI_API.md`. Done when: `team join` adopts the team's cycle time and target, `team leave` sets the left date and keeps the member's days, and `team status` lists members, former members and last published dates. *Status: done in `oee-cli/src/team.rs` (1.1.2), plus `team cancel-move`. Which team each date belongs to is kept in `teams.json` in the person's own data folder (`oee-store/src/membership.rs`; built here rather than in T-08 because join, leave and move need it). Join, move and leave take effect today if today's day file doesn't exist, else tomorrow. Member ids are made from the name plus a random part that also depends on the team, so one person's ids in two teams differ. Also done here from D-63: `Settings::max_points()` in `oee-core`, `max_points` in `settings get/set`, and a `target_unreachable` warning in `notices` from `settings set`, `team set` and `team join`. 7 CLI tests in `oee-cli/tests/team.rs`, 6 store tests, 1 core test.*
+- [x] T-04 App: publish the summary when a day is saved or edited inside the edit window, with an outbox queue for when the folder isn't available. Done when: editing yesterday raises its revision and the new figures reach the team folder, and editing a day outside the window says the team copy is locked and publishes nothing. *Status: done in `oee-store/src/publish.rs` (1.1.3), used by the app and the CLI. `publish_day` writes the summary only when the totals changed, raising the revision; today's totals are taken so far. A day isn't published when it has no team, the person has moved on (frozen), it's outside the edit window (locked) or its cycle time isn't the team's. An unreachable folder puts the date in `outbox.json`; the app retries every minute and the CLI before each publish. The app publishes after saving today or a past day, and today's totals once a minute; it shows a message only when the team copy wasn't updated. CLI day and block writes add a `team` notice. Also: a day started in a team uses the team's cycle time and target for that date (`settings_for`), and `oee_core::RULES_VERSION` (1) is saved in each summary. Tests: 8 in the store, 4 CLI, 2 app.*
+- [x] T-05 CLI: `team report --day|--week` with text, JSON and CSV output and per-member rows, for reporting to management. Done when: the week report matches T-01's pooling, lists skipped summaries with reasons, and shows when a week mixes rules versions. *Status: done (1.1.4). `oee-store/src/team_report.rs` builds the figures (pooled, per member, per day, skipped with reasons, rules versions) and the CSV, for the CLI now and the Team screen next; summaries from another team found in the folder are skipped and listed. `team report [--week-of D | --day] [--csv] [--folder PATH]`. Also fixed in T-04's publishing: deleting a day inside the edit window takes its team copy out (`withdrawn`), since a day with nothing logged is never in team figures; an unreadable day file is never treated as deleted. Tests: 2 store, 2 CLI, 1 more publishing test.*
+- [x] T-06 App: Team screen (team day and week, loss breakdown, a row per member, former members marked). Done when: it shows the same numbers as `team report`. *Status: done (1.1.5). A Team tab between Week and Calendar (`oee-app/src/team_screen.rs`), built from `team_report` so it always agrees with `office-oee team report`. It shows: the team's current cycle time, target and most possible points, with any pending change and a warning if it can't be reached; the week pooled as four tiles with week arrows; today so far; a row per member (former members marked) and the pooled team row; where time was lost; and everyone in the team with their status and last published day. Skipped days, mixed rules and files not yet synced are listed as notes. It shows a plain message when you're not in a team or the folder can't be read, and it refreshes every 5 seconds. Joining is still done in the CLI until T-08. Test: 1 app test that checks the tab against the report.*
+- [ ] T-07 Rules version: add a `RULES_VERSION` constant to `oee-core` and republish days inside the edit window when it goes up. Done when: raising the constant republishes the last N days and leaves older summaries alone.
+- [ ] T-08 Moving team: `teams.json` membership history, `team_for(date)`, a `team` field on `DayRecord` set at Start day, and a team picker in the app with the warning and a pending move that can be cancelled. `team join` for someone already in a team uses the same rule. Done when: picking a new team at 15:00 after starting the day leaves today and earlier days with the old team, and tomorrow's Start day records and publishes to the new team; picking a new team at 08:00 before starting the day makes today's Start day record the new team; and in both cases editing yesterday afterwards publishes nothing.
+
+### Phase 2: server and multi-team dashboard (D)
+
+- [ ] T-20 `oee-server` with per-team tenants, member and read tokens, `HttpChannel` back end.
+- [ ] T-21 Move a team from a folder to the server.
+- [ ] T-22 Multi-team dashboard: N team panels, each computed separately, no combined figures.
+
+## Open questions
+
+**Open**
+- _None at present._
+
+**Resolved** (2026-12-03): T-Q1 to T-Q11, recorded in the table under "Decisions so far".

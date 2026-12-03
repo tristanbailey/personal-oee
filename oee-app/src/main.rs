@@ -15,6 +15,7 @@ mod past_day;
 mod practice;
 mod reminder;
 mod settings;
+mod team_screen;
 mod theme;
 mod reopen;
 mod tray;
@@ -47,6 +48,9 @@ struct App {
     lock: Option<oee_store::lock::Lock>,
     /// The mini widget (D-57) is showing.
     mini_open: bool,
+    /// Why today's file can't be read, while it can't. Nothing is saved over it
+    /// and a day can't be started (D-62).
+    unreadable: Option<String>,
     /// When today's file was last compared with the screen (C-13).
     last_disk_check: std::time::Instant,
     /// The day being tracked and the JSON last written for it.
@@ -96,6 +100,17 @@ struct App {
     /// When the last frame ran, to notice the Mac waking from sleep.
     last_frame: chrono::DateTime<Local>,
     all_days_cache: Option<(std::time::Instant, Vec<(NaiveDate, oee_core::DayRecord)>)>,
+    /// T-04: publishes each saved day's totals to its team.
+    publisher: oee_store::publish::Publisher,
+    /// When today was last published and the outbox retried.
+    last_publish: std::time::Instant,
+    /// The clock's minute this frame, for publishing from the save helpers.
+    now: u32,
+    /// The last team message shown, so it isn't repeated every save.
+    last_team_message: Option<String>,
+    /// T-06: the Monday of the week on the Team tab, and its figures, refreshed every 5 seconds.
+    team_monday: NaiveDate,
+    team_cache: Option<(std::time::Instant, NaiveDate, team_screen::TeamState)>,
 }
 
 /// A week's records, reloaded when the week changes or every couple of seconds.
@@ -159,6 +174,7 @@ impl App {
             store,
             lock: None,
             mini_open: false,
+            unreadable: None,
             last_disk_check: std::time::Instant::now(),
             today,
             last_saved: String::new(),
@@ -175,6 +191,12 @@ impl App {
             week_cache: None,
             export_form: export_screen::ExportForm::default(),
             all_days_cache: None,
+            publisher: oee_store::publish::Publisher::new(env!("CARGO_PKG_VERSION")),
+            last_publish: std::time::Instant::now(),
+            now: 0,
+            last_team_message: None,
+            team_monday: week_screen::week_start(today),
+            team_cache: None,
             trend_range: trends_screen::Range::Weeks12,
             past_day: None,
             hotkey: None,
@@ -323,12 +345,73 @@ impl App {
         };
         let Some(json) = pd.pending_save() else { return };
         let Some(record) = &pd.record else { return };
+        if let Err(e) = store.load_day(pd.date) {
+            // The edit stays unsaved and is retried; say so once.
+            let msg = format!("Couldn't read that day, so the app won't save over it: {e}");
+            if self.messages.last() != Some(&msg) {
+                self.push_message(msg);
+            }
+            return;
+        }
         match store.save_day(pd.date, record) {
-            Ok(()) => pd.last_saved = json,
+            Ok(()) => {
+                pd.last_saved = json;
+                let date = pd.date;
+                self.publish(date);
+            }
             Err(e) => {
                 let msg = format!("Couldn't save: {e}");
                 self.push_message(msg);
             }
+        }
+    }
+
+    /// T-04: publish `date` to its team. Says so only when the team copy
+    /// wasn't updated, and not twice in a row.
+    fn publish(&mut self, date: NaiveDate) {
+        use oee_store::publish::{publish_day, Published};
+        let Some(store) = &self.store else { return };
+        let p = publish_day(store, date, Local::now().date_naive(), self.now, self.settings.core, &self.publisher);
+        let worth_saying = matches!(
+            p,
+            Published::Locked { .. } | Published::Frozen { .. } | Published::WrongCycle { .. } | Published::Queued { .. }
+        );
+        if worth_saying {
+            let msg = p.message(date);
+            if self.last_team_message.as_deref() != Some(msg.as_str()) {
+                self.last_team_message = Some(msg.clone());
+                self.push_message(msg);
+            }
+        }
+    }
+
+    /// T-06: rebuild the Team tab's figures when stale (5 s) or for another week.
+    fn refresh_team(&mut self) {
+        let fresh = self
+            .team_cache
+            .as_ref()
+            .is_some_and(|(at, monday, _)| *monday == self.team_monday && at.elapsed().as_secs() < 5);
+        if fresh {
+            return;
+        }
+        let state = match &self.store {
+            Some(store) => team_screen::build(store, self.team_monday, Local::now().date_naive(), self.settings.core),
+            None => team_screen::TeamState::NoTeam,
+        };
+        self.team_cache = Some((std::time::Instant::now(), self.team_monday, state));
+    }
+
+    /// Once a minute: today's totals so far, and anything waiting in the outbox.
+    fn publish_periodically(&mut self) {
+        if self.last_publish.elapsed() < std::time::Duration::from_secs(60) {
+            return;
+        }
+        self.last_publish = std::time::Instant::now();
+        if let Some(store) = &self.store {
+            oee_store::publish::flush_outbox(store, Local::now().date_naive(), self.now, self.settings.core, &self.publisher);
+        }
+        if self.tracker.is_some() && self.unreadable.is_none() {
+            self.publish(self.today);
         }
     }
 
@@ -351,16 +434,25 @@ impl App {
     fn load_day(&mut self, now: u32) {
         self.tracker = None;
         self.last_saved.clear();
+        self.unreadable = None;
         match self.store.as_ref().map(|s| s.load_day(self.today)) {
             Some(Ok(Some(record))) => {
                 self.last_saved = serde_json::to_string(&record).unwrap_or_default();
                 self.tracker = Some(Tracker::resume(record, self.settings.core, now));
             }
-            Some(Err(e)) => self
-                .messages
-                .push(format!("Couldn't read today's saved day: {e}")),
+            Some(Err(e)) => self.mark_unreadable(e.to_string()),
             _ => {}
         }
+    }
+
+    /// D-62: remember that today's file is bad, saying so once.
+    fn mark_unreadable(&mut self, why: String) {
+        if self.unreadable.is_none() {
+            self.push_message(format!(
+                "Couldn't read today's saved day, so the app won't save over it: {why}"
+            ));
+        }
+        self.unreadable = Some(why);
     }
 
     /// C-13: if today's file was changed by something else (the command-line
@@ -368,7 +460,16 @@ impl App {
     /// the file's version. Returns whether it reloaded.
     fn reload_if_changed_on_disk(&mut self, now: u32) -> bool {
         let Some(store) = &self.store else { return false };
-        let Ok(Some(disk)) = store.load_day(self.today) else { return false };
+        let disk = match store.load_day(self.today) {
+            Ok(disk) => disk,
+            Err(e) => {
+                self.mark_unreadable(e.to_string());
+                return false;
+            }
+        };
+        // Readable again, or moved aside.
+        self.unreadable = None;
+        let Some(disk) = disk else { return false };
         let Ok(disk_json) = serde_json::to_string(&disk) else { return false };
         if disk_json == self.last_saved {
             return false;
@@ -407,8 +508,16 @@ impl App {
         if json == self.last_saved {
             return;
         }
+        // D-62: never replace a file the app can't read.
+        if let Err(e) = store.load_day(self.today) {
+            self.mark_unreadable(e.to_string());
+            return;
+        }
         match store.save_day(self.today, &t.record) {
-            Ok(()) => self.last_saved = json,
+            Ok(()) => {
+                self.last_saved = json;
+                self.publish(self.today);
+            }
             Err(e) => self.messages.push(format!("Couldn't save: {e}")),
         }
     }
@@ -491,6 +600,7 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         ctx.request_repaint_after(std::time::Duration::from_secs(1));
         let now = self.practice.apply(now_minutes());
+        self.now = now;
         let core = self.settings.core;
 
         // D-43: closing the window hides it; the app keeps running in the menu bar.
@@ -518,6 +628,7 @@ impl eframe::App for App {
             let notices = t.tick(now);
             self.note(notices);
         }
+        self.publish_periodically();
 
         // D-40: the system-wide shortcut works on any tab; D works in the window.
         let shortcut = self.hotkey.as_ref().is_some_and(|h| h.take_pressed());
@@ -681,6 +792,10 @@ impl eframe::App for App {
             let mut open_date = None;
             let mut save_settings = false;
             let mut export_now = None;
+            let mut team_go = None;
+            if self.tab == tabs::Tab::Team {
+                self.refresh_team();
+            }
             egui::CentralPanel::default().show(ctx, |ui| match self.tab {
                 tabs::Tab::Week => {
                     let working = week_view.as_ref().map_or(0, |v| v.working_days);
@@ -714,6 +829,11 @@ impl eframe::App for App {
                     core.cycle_minutes,
                 ),
                 tabs::Tab::Settings => save_settings = settings::show(ui, &mut self.settings_form),
+                tabs::Tab::Team => {
+                    if let Some((_, _, state)) = &self.team_cache {
+                        team_go = team_screen::show(ui, state, self.team_monday);
+                    }
+                }
                 _ => {}
             });
             if save_settings {
@@ -724,6 +844,10 @@ impl eframe::App for App {
             }
             if let Some(m) = go_to {
                 self.week_monday = m;
+            }
+            if let Some(m) = team_go {
+                self.team_monday = m;
+                self.team_cache = None;
             }
             if let Some(date) = open_date {
                 self.open_day(date);
@@ -808,6 +932,17 @@ impl eframe::App for App {
         let mut day_end_notices = Vec::new();
         egui::CentralPanel::default().show(ctx, |ui| {
             let Some(t) = self.tracker.as_mut() else {
+                // D-62: starting now would replace the file that can't be read.
+                if let Some(why) = &self.unreadable {
+                    ui.heading("Today's file can't be read");
+                    theme::error(ui, why);
+                    if let Some(store) = &self.store {
+                        let file = store.root().join("days").join(format!("{}.json", self.today));
+                        ui.label(format!("File: {}", file.display()));
+                    }
+                    ui.label("Repair it, or move it somewhere else to start the day again. This screen updates by itself. If a newer version saved it, update the app.");
+                    return;
+                }
                 // D-19: the Not started screen. D-04: today's planned windows come
                 // from the weekly calendar.
                 let planned = start::planned_for(&self.calendar, self.today);
@@ -831,8 +966,12 @@ impl eframe::App for App {
                 if ui.button("Start day").clicked() {
                     match start::validate_start(&input, now) {
                         Ok(at) => {
+                            // A team day starts with the team's cycle time and target.
+                            let day_settings = self.store.as_ref().map_or(core, |s| {
+                                oee_store::publish::settings_for(s, self.today, core)
+                            });
                             self.tracker =
-                                Some(Tracker::start_day(at, planned, core));
+                                Some(Tracker::start_day(at, planned, day_settings));
                             self.start_input = None;
                             self.start_error = None;
                         }
@@ -977,6 +1116,60 @@ mod tests {
         dir
     }
 
+    /// T-04: a data folder whose person is in Team A from `from`, with the
+    /// team folder beside it. Returns (data folder, team folder).
+    fn in_a_team(name: &str, from: NaiveDate) -> (std::path::PathBuf, std::path::PathBuf) {
+        use oee_core::{MemberId, TeamId};
+        use oee_store::membership::{Membership, Memberships};
+        use oee_store::team::{FolderChannel, TeamChannel, TeamConfig};
+        let base = temp_dir(name);
+        let (data, shared) = (base.join("data"), base.join("team-a"));
+        let team = TeamId::new("team-a").unwrap();
+        FolderChannel::create(&shared, &TeamConfig::new(team.clone(), "Team A", from, 20, 20)).unwrap();
+        let mut ms = Memberships::default();
+        let member = MemberId::new("ana-1").unwrap();
+        ms.join(Membership { team, team_name: "Team A".into(), member, name: "Ana".into(), folder: shared.clone(), from, to: None }, from)
+            .unwrap();
+        store::Store::new(&data).save_memberships(&ms).unwrap();
+        let _ = FolderChannel::new(&shared).team().unwrap();
+        (data, shared)
+    }
+
+    #[test]
+    fn saving_today_publishes_it_to_the_team() {
+        let today = Local::now().date_naive();
+        let (data, shared) = in_a_team("publish-today", today - chrono::Duration::days(30));
+        let mut app = App::open(Some(store::Store::new(&data)), today, hm(10, 0));
+        app.now = hm(10, 0);
+        app.tracker = Some(Tracker::start_day(hm(9, 0), vec![], Settings::default()));
+        app.save_if_changed();
+        let file = shared.join("members/ana-1/days").join(format!("{today}.json"));
+        assert!(file.exists(), "no team copy at {}", file.display());
+        assert!(app.messages.iter().all(|m| !m.contains("Team A")), "{:?}", app.messages);
+        let _ = std::fs::remove_dir_all(data.parent().unwrap());
+    }
+
+    #[test]
+    fn editing_a_day_older_than_the_edit_window_says_the_team_copy_is_locked() {
+        let today = Local::now().date_naive();
+        let old = today - chrono::Duration::days(20);
+        let (data, shared) = in_a_team("publish-locked", old - chrono::Duration::days(1));
+        let s = store::Store::new(&data);
+        s.save_day(old, &oee_core::DayRecord::new(hm(9, 0), hm(17, 40), vec![])).unwrap();
+        let mut app = App::open(Some(store::Store::new(&data)), today, hm(10, 0));
+        app.open_day(old);
+        let pd = app.past_day.as_mut().unwrap();
+        pd.record.as_mut().unwrap().add_downtime(hm(10, 0), hm(10, 40));
+        app.save_past_day_if_changed();
+        assert!(app.messages.iter().any(|m| m.contains("locked")), "{:?}", app.messages);
+        assert!(!shared.join("members/ana-1/days").join(format!("{old}.json")).exists());
+        // Saying it once is enough.
+        let count = app.messages.len();
+        app.publish(old);
+        assert_eq!(app.messages.len(), count);
+        let _ = std::fs::remove_dir_all(data.parent().unwrap());
+    }
+
     #[test]
     fn opens_on_not_started_when_nothing_is_saved() {
         let dir = temp_dir("fresh");
@@ -1050,6 +1243,87 @@ mod tests {
         store.save_day(date(29), &theirs).unwrap();
         assert!(!app.reload_if_changed_on_disk(hm(9, 0)));
         assert_eq!(app.tracker.as_ref().unwrap().record.blocks()[1].note.as_deref(), Some("mine"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_unreadable_day_is_never_saved_over() {
+        // A damaged file, and one written by a newer version.
+        for (name, bad) in [("damaged", "{ nope"), ("newer", r#"{ "version": 999 }"#)] {
+            let dir = temp_dir(name);
+            std::fs::create_dir_all(dir.join("days")).unwrap();
+            let file = dir.join("days/2026-10-29.json");
+            std::fs::write(&file, bad).unwrap();
+            let mut app = App::open(Some(store::Store::new(&dir)), date(29), hm(9, 0));
+
+            // What pressing Start day does, then the end-of-frame save.
+            app.tracker = Some(Tracker::start_day(hm(9, 0), vec![], Settings::default()));
+            app.save_if_changed();
+            app.save_if_changed();
+
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), bad, "{name}");
+            let warnings = app.messages.iter().filter(|m| m.contains("won't save over it")).count();
+            assert_eq!(warnings, 1, "{name}: told once, not every frame: {:?}", app.messages);
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    #[test]
+    fn start_day_is_blocked_until_the_bad_file_is_fixed_or_moved() {
+        let dir = temp_dir("blocked");
+        std::fs::create_dir_all(dir.join("days")).unwrap();
+        let file = dir.join("days/2026-10-29.json");
+        std::fs::write(&file, "{ nope").unwrap();
+        let mut app = App::open(Some(store::Store::new(&dir)), date(29), hm(9, 0));
+        assert!(app.unreadable.is_some());
+
+        // Moved aside: starting is allowed again.
+        std::fs::remove_file(&file).unwrap();
+        app.reload_if_changed_on_disk(hm(9, 0));
+        assert!(app.unreadable.is_none() && app.tracker.is_none());
+
+        // Damaged while the Start screen is showing: blocked again.
+        std::fs::write(&file, "{ nope").unwrap();
+        app.reload_if_changed_on_disk(hm(9, 0));
+        assert!(app.unreadable.is_some());
+
+        // Repaired: the day loads.
+        let record = oee_core::DayRecord::new(hm(9, 0), hm(17, 40), vec![]);
+        store::Store::new(&dir).save_day(date(29), &record).unwrap();
+        assert!(app.reload_if_changed_on_disk(hm(9, 0)));
+        assert!(app.unreadable.is_none() && app.tracker.is_some());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_new_day_is_not_blocked_by_yesterdays_bad_file() {
+        let dir = temp_dir("next");
+        std::fs::create_dir_all(dir.join("days")).unwrap();
+        std::fs::write(dir.join("days/2026-10-29.json"), "{ nope").unwrap();
+        let mut app = App::open(Some(store::Store::new(&dir)), date(29), hm(9, 0));
+        app.roll_over_if_new_day(date(30), hm(8, 0));
+        assert!(app.unreadable.is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_past_day_that_turns_unreadable_is_not_saved_over() {
+        let dir = temp_dir("past-bad");
+        let store = store::Store::new(&dir);
+        let record = oee_core::DayRecord::new(hm(9, 0), hm(17, 40), vec![]);
+        store.save_day(date(28), &record).unwrap();
+        let mut app = App::open(Some(store::Store::new(&dir)), date(29), hm(9, 0));
+        app.open_day(date(28));
+        let file = dir.join("days/2026-10-28.json");
+        std::fs::write(&file, "{ nope").unwrap();
+
+        let open = app.past_day.as_mut().unwrap().record.as_mut().unwrap();
+        open.set_note(hm(9, 0), Some("edit".into())).unwrap();
+        app.save_past_day_if_changed();
+        app.save_past_day_if_changed();
+
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{ nope");
+        assert_eq!(app.messages.iter().filter(|m| m.contains("won't save over it")).count(), 1);
         let _ = std::fs::remove_dir_all(dir);
     }
 

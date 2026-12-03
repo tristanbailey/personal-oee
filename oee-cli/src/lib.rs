@@ -13,6 +13,7 @@ pub mod day;
 pub mod output;
 pub mod report;
 pub mod sim;
+pub mod team;
 pub mod view;
 
 use std::path::PathBuf;
@@ -96,6 +97,9 @@ pub enum Command {
     /// Export CSV files.
     #[command(subcommand)]
     Export(report::ExportCommand),
+    /// Teams: create, join, leave, cancel-move, status, set.
+    #[command(subcommand)]
+    Team(team::TeamCommand),
 }
 
 impl Command {
@@ -113,6 +117,7 @@ impl Command {
             Command::Check => "check",
             Command::Report(r) => r.name(),
             Command::Export(e) => e.name(),
+            Command::Team(t) => t.name(),
         }
     }
 }
@@ -187,6 +192,11 @@ impl Context {
         Ok(folder)
     }
 
+    /// The system clock in nanoseconds, for ids that only need to differ.
+    pub fn system_nanos(&self) -> u64 {
+        self.system.timestamp_nanos_opt().unwrap_or_default() as u64
+    }
+
     fn stamp(&self) -> Stamp {
         Stamp {
             date: self.date.to_string(),
@@ -213,7 +223,10 @@ where
         Err(e) => return failure(name, &e, cli.text),
     };
     match dispatch(&cli.command, &ctx) {
-        Ok(reply) => success(name, &ctx, &reply),
+        Ok(mut reply) => {
+            publish_after_save(&cli.command, &ctx, &mut reply);
+            success(name, &ctx, &reply)
+        }
         Err(e) => failure(name, &e, ctx.text),
     }
 }
@@ -265,6 +278,25 @@ fn dispatch(command: &Command, ctx: &Context) -> Result<Reply, CliError> {
         Command::Check => data::check(ctx),
         Command::Report(r) => report::run(ctx, r),
         Command::Export(e) => report::export(ctx, e),
+        Command::Team(t) => team::run(ctx, t),
+    }
+}
+
+/// T-04: after a day or block write is saved, publish the day to its team (if
+/// any) and say what happened in a `team` notice. Never fails the command.
+fn publish_after_save(command: &Command, ctx: &Context, reply: &mut Reply) {
+    if !matches!(command, Command::Day(_) | Command::Block(_)) || reply.result["saved"] != json!(true) {
+        return;
+    }
+    let Ok(folder) = ctx.data_folder(false) else { return };
+    let store = oee_store::store::Store::new(folder);
+    let local = store.load_settings().ok().flatten().unwrap_or_default().core;
+    let who = oee_store::publish::Publisher::new(env!("CARGO_PKG_VERSION"));
+    // Anything waiting from an earlier save goes first.
+    oee_store::publish::flush_outbox(&store, ctx.now.date, ctx.now.minutes, local, &who);
+    let p = oee_store::publish::publish_day(&store, ctx.date, ctx.now.date, ctx.now.minutes, local, &who);
+    if p != oee_store::publish::Published::NoTeam {
+        reply.notices.push(json!({ "type": "team", "code": p.code(), "message": p.message(ctx.date) }));
     }
 }
 
