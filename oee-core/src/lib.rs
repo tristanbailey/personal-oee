@@ -14,6 +14,7 @@
 //! - [`week`]: pooled weekly figures and report helpers.
 //! - [`goal`]: the weekly OEE goal's status and streak.
 //! - [`trends`]: one pooled result per week, for the trend chart.
+//! - [`team`]: team figures pooled from members' published days, one team at a time.
 //! - [`calendar`]: the repeating weekly Planned Downtime calendar.
 //! - [`timeline`]: a day's 20-minute blocks, built from downtime events and edits.
 //! - [`tracker`]: the live state machine driven by the shortcut and the clock.
@@ -24,6 +25,7 @@ pub mod export;
 pub mod goal;
 pub mod metrics;
 pub mod rules;
+pub mod team;
 pub mod timeline;
 pub mod trends;
 pub mod tracker;
@@ -34,6 +36,7 @@ pub use category::{LossMinutes, LostCategory, PlannedKind};
 pub use goal::{goal_met, goal_status, goal_streak, GoalStatus};
 pub use metrics::{day_result, DayInputs, DayResult, DayStatus, Metrics};
 pub use rules::{hm, lost_blocks, lost_blocks_in, clamp_cycle, Settings, BLOCK_MINUTES, MAX_CYCLE_MINUTES, MIN_CYCLE_MINUTES};
+pub use team::{IdError, MemberId, OtherTeam, SkipReason, Skipped, TeamAggregate, TeamDay, TeamId, TeamTotals};
 pub use timeline::{Block, BlockKind, BlockType, BulkChange, BulkOutcome, DayRecord, DowntimeEvent, EditError, TrimError};
 pub use tracker::{Mode, Notice, StopSummary, Toggled, Tracker};
 pub use trends::{weekly_series, WeekPoint};
