@@ -23,6 +23,7 @@ pub mod export_range;
 pub mod location;
 pub mod lock;
 pub mod membership;
+pub mod moves;
 pub mod publish;
 pub mod seed;
 pub mod settings;

@@ -292,9 +292,11 @@ fn publish_after_save(command: &Command, ctx: &Context, reply: &mut Reply) {
     let store = oee_store::store::Store::new(folder);
     let local = store.load_settings().ok().flatten().unwrap_or_default().core;
     let who = oee_store::publish::Publisher::new(env!("CARGO_PKG_VERSION"));
-    // Anything waiting from an earlier save goes first.
-    oee_store::publish::flush_outbox(&store, ctx.now.date, ctx.now.minutes, local, &who);
+    // The day just saved first, so its notice says what happened to it; then
+    // recent days under new scoring rules (T-07) and anything still queued.
     let p = oee_store::publish::publish_day(&store, ctx.date, ctx.now.date, ctx.now.minutes, local, &who);
+    oee_store::publish::republish_for_rules(&store, ctx.now.date, ctx.now.minutes, local, &who);
+    oee_store::publish::flush_outbox(&store, ctx.now.date, ctx.now.minutes, local, &who);
     if p != oee_store::publish::Published::NoTeam {
         reply.notices.push(json!({ "type": "team", "code": p.code(), "message": p.message(ctx.date) }));
     }

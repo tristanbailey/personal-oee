@@ -11,9 +11,10 @@ use std::path::{Path, PathBuf};
 use chrono::{Days, NaiveDate};
 use clap::Subcommand;
 use oee_core::TeamId;
-use oee_store::membership::{effective_date, new_member_id, team_id_from_name, Membership, Memberships};
+use oee_store::membership::{effective_date, team_id_from_name, Membership, Memberships, MoveError};
+use oee_store::moves::{self, MoveFailure};
 use oee_store::settings::{AppSettings, SettingsForm};
-use oee_store::team::{FolderChannel, MemberInfo, TeamChannel, TeamConfig, TeamSetting};
+use oee_store::team::{FolderChannel, TeamChannel, TeamConfig, TeamSetting};
 use serde_json::{json, Value};
 
 use crate::day::{data_err, open, Open};
@@ -111,13 +112,20 @@ fn team_err(what: &str, e: impl std::fmt::Display) -> CliError {
         .hint("Check the shared folder is there and has finished syncing.")
 }
 
-fn load_memberships(o: &Open) -> Result<Memberships, CliError> {
-    o.store.load_memberships().map_err(|e| data_err("Couldn't read teams.json", e))
+fn move_err(e: MoveFailure) -> CliError {
+    match e {
+        MoveFailure::Rule(r @ MoveError::NotInATeam) => CliError::new(Exit::Rule, "not_in_a_team", r.to_string()),
+        MoveFailure::Rule(r) => CliError::new(Exit::Rule, "cant_join", r.to_string()),
+        MoveFailure::SettingsDontFit(_) => CliError::new(Exit::Rule, "team_settings_dont_fit", e.to_string())
+            .hint("Change your start and finish times with `settings set`, then try again."),
+        MoveFailure::TeamExists(_) => CliError::new(Exit::Rule, "team_exists", e.to_string()).hint("Use `team join --folder …` to join it."),
+        MoveFailure::Team(what, err) => team_err(&what, err),
+        MoveFailure::Data(what, err) => data_err(&what, err),
+    }
 }
 
-/// Has today's day been started? An unreadable day file counts as started.
-fn today_started(ctx: &Context, o: &Open) -> bool {
-    !matches!(o.store.load_day(ctx.now.date), Ok(None))
+fn load_memberships(o: &Open) -> Result<Memberships, CliError> {
+    o.store.load_memberships().map_err(|e| data_err("Couldn't read teams.json", e))
 }
 
 fn display_name(raw: &str) -> Result<String, CliError> {
@@ -126,25 +134,6 @@ fn display_name(raw: &str) -> Result<String, CliError> {
         return Err(CliError::usage("bad_name", "A name must be 1 to 40 characters."));
     }
     Ok(name.to_string())
-}
-
-/// Random enough for a member id: the clock, the process and the team, so
-/// one person's ids in two teams differ even when made in the same instant.
-fn random(ctx: &Context, team: &TeamId) -> u64 {
-    let nanos = ctx.system_nanos();
-    let fnv = team.as_str().bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
-    nanos ^ (u64::from(std::process::id()) << 16) ^ (nanos >> 17) ^ fnv ^ (fnv >> 16) ^ (fnv >> 32)
-}
-
-/// The local settings with the team's cycle time and target, checked like the Settings tab.
-fn adopt(settings: &AppSettings, team: TeamSetting) -> Result<AppSettings, CliError> {
-    let mut form = SettingsForm::from_settings(settings);
-    form.cycle = team.cycle_minutes.to_string();
-    form.target = team.base_target.to_string();
-    form.parse().map_err(|m| {
-        CliError::new(Exit::Rule, "team_settings_dont_fit", format!("The team's settings don't fit your working day: {m}"))
-            .hint("Change your start and finish times with `settings set`, then try again.")
-    })
 }
 
 fn membership_json(m: &Membership) -> Value {
@@ -182,62 +171,23 @@ pub(crate) fn target_warning(target: u32, max: u32) -> Option<Value> {
 }
 
 /// Write `member.json` with a last day, keeping what the team folder already has.
-fn mark_left(m: &Membership, last: NaiveDate) -> Result<(), CliError> {
-    let ch = FolderChannel::new(&m.folder);
-    let mut info = ch
-        .members()
-        .ok()
-        .and_then(|ms| ms.into_iter().find(|i| i.id == m.member))
-        .unwrap_or(MemberInfo { id: m.member.clone(), name: m.name.clone(), joined: m.from, left: None });
-    info.left = Some(last);
-    ch.save_member(&info).map_err(|e| team_err(&format!("Couldn't update {}", m.team_name), e))
-}
-
 /// Join `cfg`'s team in `folder`, moving out of any current team. Shared by create and join.
 fn join_team(ctx: &Context, o: &Open, folder: &Path, cfg: &TeamConfig, as_name: &str, created: bool) -> Result<Reply, CliError> {
     let name = display_name(as_name)?;
-    let mut ms = load_memberships(o)?;
-    let from = effective_date(ctx.now.date, today_started(ctx, o));
-    let entry = Membership {
-        team: cfg.id.clone(),
-        team_name: cfg.name.clone(),
-        member: new_member_id(&name, random(ctx, &cfg.id)),
-        name: name.clone(),
-        folder: folder.to_path_buf(),
-        from,
-        to: None,
-    };
-    let ended = ms.join(entry.clone(), ctx.now.date).map_err(|e| CliError::new(Exit::Rule, "cant_join", e.to_string()))?;
-    let setting = cfg.setting_on(from);
-    let new_settings = adopt(&o.settings, setting)?;
+    let plan = moves::plan_join(&o.store, &o.settings, folder, cfg, &name, ctx.now.date, ctx.system_nanos()).map_err(move_err)?;
     let saved = !ctx.dry_run;
     if saved {
-        if created {
-            FolderChannel::create(folder, cfg).map_err(|e| {
-                if e.kind() == std::io::ErrorKind::AlreadyExists {
-                    CliError::new(Exit::Rule, "team_exists", format!("{} already holds a team.", folder.display()))
-                        .hint("Use `team join --folder …` to join it.")
-                } else {
-                    team_err("Couldn't create the team", e)
-                }
-            })?;
-        }
-        if let Some(old) = &ended {
-            mark_left(old, old.to.expect("ended"))?;
-        }
-        FolderChannel::new(folder)
-            .save_member(&MemberInfo { id: entry.member.clone(), name, joined: from, left: None })
-            .map_err(|e| team_err("Couldn't add you to the team", e))?;
-        o.store.save_memberships(&ms).map_err(|e| data_err("Couldn't save teams.json", e))?;
-        o.store.save_settings(&new_settings).map_err(|e| data_err("Couldn't save settings.json", e))?;
+        moves::apply_join(&o.store, &plan, created.then_some(cfg)).map_err(move_err)?;
     }
+    let (entry, ended, new_settings, from) = (&plan.entry, &plan.ended, &plan.settings, plan.entry.from);
+    let setting = cfg.setting_on(from);
     let mut notices = Vec::new();
     if let Some(w) = target_warning(setting.base_target, new_settings.core.max_points()) {
         notices.push(w);
     }
     Ok(Reply {
         result: json!({
-            "membership": membership_json(&entry),
+            "membership": membership_json(entry),
             "from": from.to_string(),
             "today_counts": from == ctx.now.date,
             "moved_from": ended.as_ref().map(|m| json!({ "team": m.team.as_str(), "team_name": m.team_name, "last_day": m.to.map(|d| d.to_string()) })),
@@ -261,7 +211,7 @@ fn create(ctx: &Context, folder: &Path, name: &str, as_name: &str, id: Option<&s
         return Err(CliError::new(Exit::Rule, "team_exists", format!("{} already holds a team.", folder.display()))
             .hint("Use `team join --folder …` to join it."));
     }
-    let from = effective_date(ctx.now.date, today_started(ctx, &o));
+    let from = effective_date(ctx.now.date, moves::today_started(&o.store, ctx.now.date));
     let cfg = TeamConfig::new(id, team_name, from, o.settings.core.cycle_minutes, o.settings.core.base_target);
     join_team(ctx, &o, folder, &cfg, as_name, true)
 }
@@ -281,15 +231,9 @@ fn join(ctx: &Context, folder: &Path, as_name: &str) -> Result<Reply, CliError> 
 
 fn leave(ctx: &Context) -> Result<Reply, CliError> {
     let o = open(ctx, true)?;
-    let mut ms = load_memberships(&o)?;
-    let from = effective_date(ctx.now.date, today_started(ctx, &o));
-    let ended = ms.leave(from).map_err(|e| CliError::new(Exit::Rule, "not_in_a_team", e.to_string()))?;
-    let last = ended.to.expect("ended");
     let saved = !ctx.dry_run;
-    if saved {
-        mark_left(&ended, last)?;
-        o.store.save_memberships(&ms).map_err(|e| data_err("Couldn't save teams.json", e))?;
-    }
+    let ended = moves::leave(&o.store, ctx.now.date, saved).map_err(move_err)?;
+    let last = ended.to.expect("ended");
     Ok(json!({
         "team": ended.team.as_str(),
         "team_name": ended.team_name,
@@ -302,25 +246,10 @@ fn leave(ctx: &Context) -> Result<Reply, CliError> {
 
 fn cancel_move(ctx: &Context) -> Result<Reply, CliError> {
     let o = open(ctx, true)?;
-    let mut ms = load_memberships(&o)?;
-    let (dropped, reopened) = ms.cancel_pending(ctx.now.date).ok_or_else(|| {
-        CliError::new(Exit::NotFound, "no_pending_move", "There is no move waiting to start.")
-    })?;
     let saved = !ctx.dry_run;
-    if saved {
-        // Never joined: take the member out of the new team's folder.
-        let member_dir = dropped.folder.join("members").join(dropped.member.as_str());
-        let _ = std::fs::remove_file(member_dir.join("member.json"));
-        let _ = std::fs::remove_dir(&member_dir);
-        if let Some(back) = &reopened {
-            let ch = FolderChannel::new(&back.folder);
-            if let Some(mut info) = ch.members().ok().and_then(|ms| ms.into_iter().find(|i| i.id == back.member)) {
-                info.left = None;
-                ch.save_member(&info).map_err(|e| team_err(&format!("Couldn't update {}", back.team_name), e))?;
-            }
-        }
-        o.store.save_memberships(&ms).map_err(|e| data_err("Couldn't save teams.json", e))?;
-    }
+    let (dropped, reopened) = moves::cancel_move(&o.store, ctx.now.date, saved)
+        .map_err(move_err)?
+        .ok_or_else(|| CliError::new(Exit::NotFound, "no_pending_move", "There is no move waiting to start."))?;
     Ok(json!({
         "cancelled": membership_json(&dropped),
         "staying_in": reopened.as_ref().map(membership_json),

@@ -43,6 +43,31 @@ OEE_DATA_DIR="$PWD/examples/week" dist/PersonalOEE.app/Contents/MacOS/PersonalOE
 
 Closing the window hides it; the app keeps running in the menu bar. Other launch options: `PERSONAL_OEE_HIDDEN=1` (start in the menu bar only), `PERSONAL_OEE_MINI=1` (open the mini widget), `PERSONAL_OEE_THEME`.
 
+## Build cli binary notes
+
+**If you'd rather it always runs your latest build**, link to the build output instead of installing a copy:
+
+```sh
+cargo build --release -p oee-cli
+ln -sf "$PWD/target/release/office-oee" ~/.cargo/bin/office-oee
+```
+
+The link stays put, and each `cargo build --release` updates what it runs. Don't use both methods: `cargo install` would replace the link.
+
+**Keeping it current:** the installed copy doesn't follow your builds. Run the same command again after pulling or changing code (it overwrites the old copy).
+
+```sh
+cargo install --path oee-cli
+```
+
+That builds a release copy of `office-oee` and puts it in `~/.cargo/bin`. After that, `office-oee …` works from any folder. To check:
+
+```sh
+office-oee version
+```
+
+To remove it: `cargo uninstall oee-cli` (or `rm ~/.cargo/bin/office-oee` if you used the link).
+
 ## Command-line tool
 
 `office-oee` reads and writes the same files as the app, gives JSON by default (`--text` for a short summary), and takes a fixed clock so results repeat exactly. Writes need `--data-dir <path>` (a test folder) or `--real` (the app's folder).

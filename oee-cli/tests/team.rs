@@ -103,6 +103,29 @@ fn joining_after_starting_the_day_counts_from_tomorrow() {
 }
 
 #[test]
+fn cancelling_a_join_made_after_leaving_does_not_rejoin_the_old_team() {
+    // T-09: Ben leaves Team A after starting his day, joins Team B (from
+    // tomorrow), then cancels. He is in no team, and Team A still has him leaving.
+    let s = Sandbox::new("leave-join-cancel");
+    let (a, b) = (s.shared("team-a"), s.shared("team-b"));
+    s.ok("ana", MON, &["team", "create", "--folder", &a, "--name", "Team A", "--as", "Ana"]);
+    s.ok("eli", MON, &["team", "create", "--folder", &b, "--name", "Team B", "--as", "Eli"]);
+    s.ok("ben", MON, &["team", "join", "--folder", &a, "--as", "Ben"]);
+    s.ok("ben", "2027-01-06T09:00", &["day", "start"]);
+    s.ok("ben", "2027-01-06T12:00", &["team", "leave"]);
+    let v = s.ok("ben", "2027-01-06T13:00", &["team", "join", "--folder", &b, "--as", "Ben"]);
+    assert_eq!(v["result"]["moved_from"], Value::Null);
+    let v = s.ok("ben", "2027-01-06T14:00", &["team", "cancel-move"]);
+    assert_eq!(v["result"]["staying_in"], Value::Null);
+
+    let st = &s.ok("ben", "2027-01-07T08:00", &["team", "status"])["result"];
+    assert_eq!((&st["member_of"], &st["pending_move"]), (&Value::Null, &Value::Null));
+    let st = &s.ok("ana", "2027-01-07T08:00", &["team", "status"])["result"];
+    let ben = st["members"].as_array().unwrap().iter().find(|m| m["name"] == "Ben").unwrap();
+    assert_eq!((ben["left"].as_str(), ben["former"].as_bool()), (Some("2027-01-06"), Some(true)));
+}
+
+#[test]
 fn leaving_sets_the_last_day_and_keeps_the_member_listed_as_former() {
     let s = Sandbox::new("leave");
     let a = s.shared("team-a");
@@ -311,4 +334,78 @@ fn team_report_pools_the_members_days_and_lists_each_member() {
     assert_eq!(v["result"]["pooled"]["member_days"], 3);
     s.err("zed", "2027-01-08T12:00", &["team", "report"], 3, "no_team");
     s.err("zed", "2027-01-08T12:00", &["team", "report", "--day", "--week-of", "2027-01-04", "--folder", &a], 2, "conflicting_flags");
+}
+
+/// The team recorded on a person's own day file.
+fn recorded_team(s: &Sandbox, who: &str, date: &str) -> Value {
+    let text = std::fs::read_to_string(s.root.join(who).join("days").join(format!("{date}.json"))).unwrap();
+    serde_json::from_str::<Value>(&text).unwrap()["team"].clone()
+}
+
+#[test]
+fn moving_team_at_15_00_after_starting_keeps_today_with_the_old_team() {
+    let s = Sandbox::new("move-late");
+    let (a, b) = (s.shared("team-a"), s.shared("team-b"));
+    s.ok("ana", MON, &["team", "create", "--folder", &a, "--name", "Team A", "--as", "Ana"]);
+    s.ok("ben", MON, &["team", "create", "--folder", &b, "--name", "Team B", "--as", "Ben"]);
+    s.ok("ana", "2027-01-04T09:00", &["day", "start"]);
+    assert_eq!(recorded_team(&s, "ana", "2027-01-04"), "team-a");
+
+    let v = s.ok("ana", "2027-01-04T15:00", &["team", "join", "--folder", &b, "--as", "Ana"]);
+    assert_eq!((v["result"]["from"].as_str(), v["result"]["today_counts"].as_bool()), (Some("2027-01-05"), Some(false)));
+    // Today still counts for Team A, and edits to it still reach Team A.
+    let v = s.ok("ana", "2027-01-04T15:10", &["block", "set-type", "--block", "10:00", "--type", "lost"]);
+    assert_eq!(team_notice(&v)["code"], "published");
+    assert!(team_day(&s, "team-a", "ana-", "2027-01-04").is_some());
+    assert!(team_day(&s, "team-b", "ana-", "2027-01-04").is_none());
+
+    // Tomorrow's day records and publishes to Team B.
+    let v = s.ok("ana", "2027-01-05T09:00", &["day", "start"]);
+    assert_eq!(recorded_team(&s, "ana", "2027-01-05"), "team-b");
+    assert_eq!(team_notice(&v)["code"], "published");
+    assert!(team_day(&s, "team-b", "ana-", "2027-01-05").is_some());
+
+    // Editing yesterday afterwards publishes nothing.
+    let before = team_day(&s, "team-a", "ana-", "2027-01-04").unwrap();
+    let v = s.ok("ana", "2027-01-05T10:00", &["--date", "2027-01-04", "block", "set-type", "--block", "11:00", "--type", "lost"]);
+    assert_eq!(team_notice(&v)["code"], "frozen");
+    assert_eq!(team_day(&s, "team-a", "ana-", "2027-01-04").unwrap(), before);
+}
+
+#[test]
+fn moving_team_at_08_00_before_starting_makes_today_count_for_the_new_team() {
+    let s = Sandbox::new("move-early");
+    let (a, b) = (s.shared("team-a"), s.shared("team-b"));
+    s.ok("ana", MON, &["team", "create", "--folder", &a, "--name", "Team A", "--as", "Ana"]);
+    s.ok("ben", MON, &["team", "create", "--folder", &b, "--name", "Team B", "--as", "Ben"]);
+    s.ok("ana", "2027-01-04T09:00", &["day", "start"]);
+
+    let v = s.ok("ana", "2027-01-05T08:00", &["team", "join", "--folder", &b, "--as", "Ana"]);
+    assert_eq!((v["result"]["from"].as_str(), v["result"]["today_counts"].as_bool()), (Some("2027-01-05"), Some(true)));
+    s.ok("ana", "2027-01-05T09:00", &["day", "start"]);
+    assert_eq!(recorded_team(&s, "ana", "2027-01-05"), "team-b");
+    assert!(team_day(&s, "team-b", "ana-", "2027-01-05").is_some());
+
+    let before = team_day(&s, "team-a", "ana-", "2027-01-04").unwrap();
+    let v = s.ok("ana", "2027-01-05T10:00", &["--date", "2027-01-04", "block", "set-type", "--block", "11:00", "--type", "lost"]);
+    assert_eq!(team_notice(&v)["code"], "frozen");
+    assert_eq!(team_day(&s, "team-a", "ana-", "2027-01-04").unwrap(), before);
+}
+
+#[test]
+fn a_started_day_stays_with_the_team_it_was_started_in() {
+    let s = Sandbox::new("recorded");
+    let (a, b) = (s.shared("team-a"), s.shared("team-b"));
+    s.ok("ana", MON, &["team", "create", "--folder", &a, "--name", "Team A", "--as", "Ana"]);
+    s.ok("ben", MON, &["team", "create", "--folder", &b, "--name", "Team B", "--as", "Ben"]);
+    // Ana moves to Team B before starting, so today is Team B's.
+    s.ok("ana", "2027-01-04T08:30", &["team", "join", "--folder", &b, "--as", "Ana"]);
+    s.ok("ana", "2027-01-04T09:00", &["day", "start"]);
+    assert_eq!(recorded_team(&s, "ana", "2027-01-04"), "team-b");
+    // Leaving Team B and rejoining A can't make today Team A's: it's started.
+    let v = s.ok("ana", "2027-01-04T09:10", &["team", "join", "--folder", &a, "--as", "Ana"]);
+    assert_eq!(v["result"]["from"], "2027-01-05");
+    let v = s.ok("ana", "2027-01-04T09:20", &["block", "set-type", "--block", "09:00", "--type", "lost"]);
+    assert_eq!(team_notice(&v)["code"], "published");
+    assert!(team_day(&s, "team-a", "ana-", "2027-01-04").is_none());
 }

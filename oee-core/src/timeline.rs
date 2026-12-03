@@ -156,6 +156,11 @@ pub struct DayRecord {
     /// saved without it use whatever settings are passed in.
     #[serde(default)]
     pub scored_with: Option<Settings>,
+    /// T-08: the team this day counts for, set when it was started. Days
+    /// with none fall back to the person's team for the date (days saved
+    /// before T-08); a day recorded for one team is never published to another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<crate::team::TeamId>,
     edits: BTreeMap<u32, BlockEdit>,
 }
 
@@ -181,6 +186,7 @@ impl DayRecord {
             down_since: None,
             cycle_minutes: cycle,
             scored_with: None,
+            team: None,
             edits: BTreeMap::new(),
         }
     }
