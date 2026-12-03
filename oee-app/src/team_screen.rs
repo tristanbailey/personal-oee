@@ -179,21 +179,122 @@ fn view(
     }
 }
 
-/// Draw the tab. Returns a new Monday when an arrow is pressed.
-pub fn show(ui: &mut egui::Ui, state: &TeamState, monday: NaiveDate) -> Option<NaiveDate> {
-    let mut go: Option<NaiveDate> = None;
+/// T-08: the team picker's state, kept by the app between frames.
+#[derive(Debug, Default)]
+pub struct TeamForm {
+    /// The open picker: the shared folder and the name to join as.
+    pub open: bool,
+    pub folder: String,
+    pub name: String,
+    /// A checked join or move, waiting for the person to confirm the warning.
+    pub plan: Option<oee_store::moves::JoinPlan>,
+    /// Shown when "Leave team" is pressed, waiting for confirmation.
+    pub leave_warning: Option<String>,
+    pub error: Option<String>,
+}
+
+/// What the person pressed on the Team tab.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TeamAction {
+    Week(NaiveDate),
+    /// Read the folder's team and work out the join, to show the warning.
+    Check,
+    /// Confirm the checked join or move.
+    Join,
+    CancelMove,
+    AskLeave,
+    Leave,
+    /// Close the picker or a warning without changing anything.
+    Dismiss,
+}
+
+/// The picker: a pending move with its cancel button, then the join form,
+/// the warning to confirm, and Leave team.
+fn picker(ui: &mut egui::Ui, form: &mut TeamForm, moving: Option<&str>, in_team: bool, act: &mut Option<TeamAction>) {
+    if let Some(m) = moving {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(m).small());
+            if ui.small_button("Cancel move").clicked() {
+                *act = Some(TeamAction::CancelMove);
+            }
+        });
+    }
+    if let Some(e) = &form.error {
+        crate::theme::error(ui, e);
+    }
+    if let Some(plan) = &form.plan {
+        ui.label(RichText::new(format!("⚠ {}", plan.warning())).strong());
+        ui.horizontal(|ui| {
+            let verb = if plan.ended.is_some() { "Move team" } else { "Join team" };
+            if ui.button(verb).clicked() {
+                *act = Some(TeamAction::Join);
+            }
+            if ui.button("Cancel").clicked() {
+                *act = Some(TeamAction::Dismiss);
+            }
+        });
+        return;
+    }
+    if let Some(w) = &form.leave_warning {
+        ui.label(RichText::new(format!("⚠ {w}")).strong());
+        ui.horizontal(|ui| {
+            if ui.button("Leave team").clicked() {
+                *act = Some(TeamAction::Leave);
+            }
+            if ui.button("Cancel").clicked() {
+                *act = Some(TeamAction::Dismiss);
+            }
+        });
+        return;
+    }
+    if !form.open {
+        ui.horizontal(|ui| {
+            if ui.button(if in_team { "Change team…" } else { "Join a team…" }).clicked() {
+                form.open = true;
+            }
+            if in_team && moving.is_none() && ui.button("Leave team…").clicked() {
+                *act = Some(TeamAction::AskLeave);
+            }
+        });
+        return;
+    }
+    egui::Grid::new("team-picker").num_columns(2).show(ui, |ui| {
+        ui.label("Team folder");
+        ui.add(egui::TextEdit::singleline(&mut form.folder).hint_text("~/Dropbox/Apps/personal-oee/team-a").desired_width(320.0));
+        ui.end_row();
+        ui.label("Your name");
+        ui.add(egui::TextEdit::singleline(&mut form.name).desired_width(200.0));
+        ui.end_row();
+    });
+    ui.horizontal(|ui| {
+        let ready = !form.folder.trim().is_empty() && !form.name.trim().is_empty();
+        if ui.add_enabled(ready, egui::Button::new("Next")).clicked() {
+            *act = Some(TeamAction::Check);
+        }
+        if ui.button("Cancel").clicked() {
+            *act = Some(TeamAction::Dismiss);
+        }
+    });
+}
+
+/// Draw the tab.
+pub fn show(ui: &mut egui::Ui, state: &TeamState, monday: NaiveDate, form: &mut TeamForm) -> Option<TeamAction> {
+    let mut act: Option<TeamAction> = None;
     match state {
         TeamState::NoTeam => {
             ui.heading("Team");
-            ui.label("You're not in a team.");
-            ui.label("Join one with the command-line tool: office-oee --real team join --folder <shared folder> --as <your name>");
-            return None;
+            ui.label("You're not in a team. Join one with its shared folder, for example in Dropbox.");
+            ui.add_space(4.0);
+            picker(ui, form, None, false, &mut act);
+            return act;
         }
         TeamState::Unreachable { team_name, why } => {
             ui.heading(team_name);
             crate::theme::error(ui, &format!("Couldn't read the team folder: {why}"));
             ui.label("Your days are still saved here and will be published when the folder is back.");
-            return None;
+            ui.add_space(4.0);
+            picker(ui, form, None, true, &mut act);
+            return act;
         }
         TeamState::Ready(_) => {}
     }
@@ -205,10 +306,9 @@ pub fn show(ui: &mut egui::Ui, state: &TeamState, monday: NaiveDate) -> Option<N
     if let Some(p) = &v.pending {
         ui.label(RichText::new(p).small());
     }
-    if let Some(m) = &v.moving {
-        ui.label(RichText::new(m).small());
-    }
+    picker(ui, form, v.moving.as_deref(), true, &mut act);
     ui.add_space(4.0);
+    let mut go: Option<NaiveDate> = None;
     ui.horizontal(|ui| {
         if ui.button("‹").clicked() {
             go = Some(oee_store::weekly::prev_week(monday));
@@ -253,7 +353,7 @@ pub fn show(ui: &mut egui::Ui, state: &TeamState, monday: NaiveDate) -> Option<N
             ui.label(format!("{} · {} · {}", p.name, p.status, p.last_published));
         }
     });
-    go
+    go.map(TeamAction::Week).or(act)
 }
 
 #[cfg(test)]

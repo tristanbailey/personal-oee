@@ -111,6 +111,8 @@ struct App {
     /// T-06: the Monday of the week on the Team tab, and its figures, refreshed every 5 seconds.
     team_monday: NaiveDate,
     team_cache: Option<(std::time::Instant, NaiveDate, team_screen::TeamState)>,
+    /// T-08: the team picker.
+    team_form: team_screen::TeamForm,
 }
 
 /// A week's records, reloaded when the week changes or every couple of seconds.
@@ -197,6 +199,7 @@ impl App {
             last_team_message: None,
             team_monday: week_screen::week_start(today),
             team_cache: None,
+            team_form: Default::default(),
             trend_range: trends_screen::Range::Weeks12,
             past_day: None,
             hotkey: None,
@@ -381,6 +384,109 @@ impl App {
             if self.last_team_message.as_deref() != Some(msg.as_str()) {
                 self.last_team_message = Some(msg.clone());
                 self.push_message(msg);
+            }
+        }
+    }
+
+    /// T-08: carry out what was pressed on the Team tab.
+    fn team_action(&mut self, action: team_screen::TeamAction) {
+        use oee_store::moves;
+        use oee_store::team::TeamChannel as _;
+        use team_screen::TeamAction;
+        let today = Local::now().date_naive();
+        let form = &mut self.team_form;
+        form.error = None;
+        let Some(store) = &self.store else { return };
+        match action {
+            TeamAction::Week(m) => self.team_monday = m,
+            TeamAction::Dismiss => {
+                form.open = false;
+                form.plan = None;
+                form.leave_warning = None;
+            }
+            TeamAction::Check => {
+                let folder = expand_home(form.folder.trim());
+                let name = form.name.trim().to_string();
+                let cfg = match oee_store::team::FolderChannel::new(&folder).team() {
+                    Ok(c) => c,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        form.error = Some(format!("There is no team in {}. Check it has synced.", folder.display()));
+                        return;
+                    }
+                    Err(e) => {
+                        form.error = Some(format!("Couldn't read the team: {e}"));
+                        return;
+                    }
+                };
+                if name.is_empty() || name.chars().count() > 40 {
+                    form.error = Some("Your name must be 1 to 40 characters.".into());
+                    return;
+                }
+                let nanos = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_nanos() as u64);
+                match moves::plan_join(store, &self.settings, &folder, &cfg, &name, today, nanos) {
+                    Ok(plan) => form.plan = Some(plan),
+                    Err(e) => form.error = Some(e.to_string()),
+                }
+            }
+            TeamAction::Join => {
+                let Some(plan) = form.plan.take() else { return };
+                match moves::apply_join(store, &plan, None) {
+                    Ok(()) => {
+                        form.open = false;
+                        let from = plan.entry.from.format("%a %-d %b");
+                        let msg = match &plan.ended {
+                            Some(old) => format!("Moving from {} to {} from {from}.", old.team_name, plan.entry.team_name),
+                            None => format!("Joined {} from {from}.", plan.entry.team_name),
+                        };
+                        self.push_message(msg);
+                        // The team's cycle time and target are now the person's.
+                        self.load_settings();
+                    }
+                    Err(e) => form.error = Some(e.to_string()),
+                }
+            }
+            TeamAction::CancelMove => match moves::cancel_move(store, today, true) {
+                Ok(Some((dropped, _))) => {
+                    self.push_message(format!("Move to {} cancelled.", dropped.team_name));
+                    // Back to the settings of the team (or none) the person stays with.
+                    self.reapply_team_settings(today);
+                }
+                Ok(None) => {}
+                Err(e) => form.error = Some(e.to_string()),
+            },
+            TeamAction::AskLeave => match moves::leave(store, today, false) {
+                Ok(m) => {
+                    let when = if m.to.is_some_and(|l| l < today) { "today" } else { "tomorrow" };
+                    form.leave_warning = Some(format!(
+                        "You'll leave {} from {when}. Your days so far stay in its figures, and you'll be shown as a former member.",
+                        m.team_name
+                    ));
+                }
+                Err(e) => form.error = Some(e.to_string()),
+            },
+            TeamAction::Leave => {
+                form.leave_warning = None;
+                match moves::leave(store, today, true) {
+                    Ok(m) => self.push_message(format!("You've left {}.", m.team_name)),
+                    Err(e) => self.team_form.error = Some(e.to_string()),
+                }
+            }
+        }
+        self.team_cache = None;
+    }
+
+    /// After a cancelled move, take the cycle time and target of the team
+    /// the person stays in, if any.
+    fn reapply_team_settings(&mut self, today: NaiveDate) {
+        use oee_store::team::TeamChannel as _;
+        let Some(store) = &self.store else { return };
+        let Some(m) = store.load_memberships().ok().and_then(|ms| ms.on(today).cloned()) else { return };
+        let Ok(cfg) = oee_store::team::FolderChannel::new(&m.folder).team() else { return };
+        if let Ok(new) = oee_store::moves::adopt(&self.settings, &cfg, today) {
+            if store.save_settings(&new).is_ok() {
+                self.load_settings();
             }
         }
     }
@@ -834,7 +940,7 @@ impl eframe::App for App {
                 tabs::Tab::Settings => save_settings = settings::show(ui, &mut self.settings_form),
                 tabs::Tab::Team => {
                     if let Some((_, _, state)) = &self.team_cache {
-                        team_go = team_screen::show(ui, state, self.team_monday);
+                        team_go = team_screen::show(ui, state, self.team_monday, &mut self.team_form);
                     }
                 }
                 _ => {}
@@ -848,9 +954,8 @@ impl eframe::App for App {
             if let Some(m) = go_to {
                 self.week_monday = m;
             }
-            if let Some(m) = team_go {
-                self.team_monday = m;
-                self.team_cache = None;
+            if let Some(action) = team_go {
+                self.team_action(action);
             }
             if let Some(date) = open_date {
                 self.open_day(date);
@@ -969,12 +1074,11 @@ impl eframe::App for App {
                 if ui.button("Start day").clicked() {
                     match start::validate_start(&input, now) {
                         Ok(at) => {
-                            // A team day starts with the team's cycle time and target.
-                            let day_settings = self.store.as_ref().map_or(core, |s| {
-                                oee_store::publish::settings_for(s, self.today, core)
+                            // A team day starts with the team's cycle time and target, and records the team (T-08).
+                            self.tracker = Some(match &self.store {
+                                Some(s) => oee_store::moves::start_day(s, self.today, at, planned, core),
+                                None => Tracker::start_day(at, planned, core),
                             });
-                            self.tracker =
-                                Some(Tracker::start_day(at, planned, day_settings));
                             self.start_input = None;
                             self.start_error = None;
                         }
@@ -1104,6 +1208,14 @@ fn main() -> eframe::Result<()> {
     )
 }
 
+/// A typed folder path may start with `~`.
+fn expand_home(path: &str) -> std::path::PathBuf {
+    match (path.strip_prefix("~/"), std::env::var_os("HOME")) {
+        (Some(rest), Some(home)) => std::path::PathBuf::from(home).join(rest),
+        _ => std::path::PathBuf::from(path),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1136,6 +1248,78 @@ mod tests {
         store::Store::new(&data).save_memberships(&ms).unwrap();
         let _ = FolderChannel::new(&shared).team().unwrap();
         (data, shared)
+    }
+
+    /// A second team, Team B on 40-minute blocks, beside Team A.
+    fn team_b(data: &std::path::Path) -> std::path::PathBuf {
+        use oee_core::TeamId;
+        use oee_store::team::{FolderChannel, TeamConfig};
+        let b = data.parent().unwrap().join("team-b");
+        let from = Local::now().date_naive() - chrono::Duration::days(30);
+        FolderChannel::create(&b, &TeamConfig::new(TeamId::new("team-b").unwrap(), "Team B", from, 40, 10)).unwrap();
+        b
+    }
+
+    #[test]
+    fn moving_team_after_starting_today_waits_for_tomorrow_and_can_be_cancelled() {
+        use team_screen::TeamAction;
+        let today = Local::now().date_naive();
+        let (data, _) = in_a_team("move-picker", today - chrono::Duration::days(30));
+        let b = team_b(&data);
+        let mut app = App::open(Some(store::Store::new(&data)), today, hm(15, 0));
+        app.tracker = Some(Tracker::start_day(hm(9, 0), vec![], Settings::default()));
+        app.save_if_changed();
+
+        app.team_form.folder = b.display().to_string();
+        app.team_form.name = "Ana".into();
+        app.team_action(TeamAction::Check);
+        let warning = app.team_form.plan.as_ref().expect("a plan").warning();
+        assert!(warning.contains("from Team A to Team B from tomorrow"), "{warning}");
+        assert!(warning.contains("Today and earlier days stay with Team A"), "{warning}");
+        // Nothing changes until the warning is confirmed.
+        assert!(store::Store::new(&data).load_memberships().unwrap().pending(today).is_none());
+
+        app.team_action(TeamAction::Join);
+        let ms = store::Store::new(&data).load_memberships().unwrap();
+        assert_eq!(ms.on(today).map(|m| m.team_name.as_str()), Some("Team A"));
+        assert_eq!(ms.pending(today).map(|m| m.team_name.as_str()), Some("Team B"));
+        assert_eq!(app.settings.core.cycle_minutes, 40);
+
+        app.team_action(TeamAction::CancelMove);
+        let ms = store::Store::new(&data).load_memberships().unwrap();
+        assert!(ms.pending(today).is_none());
+        assert_eq!(ms.open().map(|m| m.team_name.as_str()), Some("Team A"));
+        assert_eq!(app.settings.core.cycle_minutes, 20);
+
+        app.team_action(TeamAction::AskLeave);
+        assert!(app.team_form.leave_warning.as_deref().is_some_and(|w| w.contains("leave Team A from tomorrow")));
+        app.team_action(TeamAction::Leave);
+        assert!(store::Store::new(&data).load_memberships().unwrap().open().is_none());
+        let _ = std::fs::remove_dir_all(data.parent().unwrap());
+    }
+
+    #[test]
+    fn moving_team_before_starting_today_counts_today_for_the_new_team() {
+        use team_screen::TeamAction;
+        let today = Local::now().date_naive();
+        let (data, _) = in_a_team("move-early-picker", today - chrono::Duration::days(30));
+        let b = team_b(&data);
+        let mut app = App::open(Some(store::Store::new(&data)), today, hm(8, 0));
+        app.team_form.folder = b.display().to_string();
+        app.team_form.name = "Ana".into();
+        app.team_action(TeamAction::Check);
+        assert!(app.team_form.plan.as_ref().unwrap().warning().contains("from today"));
+        app.team_action(TeamAction::Join);
+        let s = store::Store::new(&data);
+        assert_eq!(oee_store::moves::team_for(&s, today).map(|t| t.to_string()), Some("team-b".into()));
+        let t = oee_store::moves::start_day(&s, today, hm(9, 0), vec![], app.settings.core);
+        assert_eq!((t.record.team.map(|t| t.to_string()), t.record.cycle_minutes), (Some("team-b".into()), 40));
+
+        // A folder with no team says so.
+        app.team_form.folder = data.parent().unwrap().join("nowhere").display().to_string();
+        app.team_action(TeamAction::Check);
+        assert!(app.team_form.error.as_deref().is_some_and(|e| e.starts_with("There is no team")));
+        let _ = std::fs::remove_dir_all(data.parent().unwrap());
     }
 
     #[test]

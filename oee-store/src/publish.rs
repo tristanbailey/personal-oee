@@ -215,6 +215,10 @@ fn try_publish(store: &Store, date: NaiveDate, today: NaiveDate, now: u32, local
     if age_days > i64::from(cfg.edit_window_days) {
         return Published::Locked { team_name, age_days, window_days: cfg.edit_window_days };
     }
+    if record.as_ref().and_then(|r| r.team.as_ref()).is_some_and(|t| *t != m.team) {
+        // Recorded for another team when it was started: never published here.
+        return Published::NoTeam;
+    }
     let Some(record) = record else {
         // Deleted (or never saved): a team copy from before is taken back out,
         // as a day with nothing logged is never in team figures.
@@ -444,6 +448,23 @@ mod tests {
         // The team report shows the mix.
         let r = crate::team_report::team_report(&FolderChannel::new(&s.shared), date(1), date(31)).unwrap();
         assert!(r.mixed_rules());
+    }
+
+    #[test]
+    fn a_day_recorded_for_another_team_is_not_published_to_this_one() {
+        let s = setup("recorded");
+        let mut day = worked_day();
+        day.team = Some(TeamId::new("team-b").unwrap());
+        s.store.save_day(date(5), &day).unwrap();
+        assert_eq!(publish_day(&s.store, date(5), date(5), hm(18, 0), Settings::default(), &who()), Published::NoTeam);
+        assert_eq!(team_copy(&s, 5), None);
+        // Recorded for this team, or not recorded (saved before T-08): published.
+        for team in [Some(TeamId::new("team-a").unwrap()), None] {
+            day.team = team;
+            s.store.save_day(date(5), &day).unwrap();
+            assert_eq!(publish_day(&s.store, date(5), date(5), hm(18, 0), Settings::default(), &who()).code(), "published");
+            std::fs::remove_file(s.shared.join("members/ana-1/days/2027-01-05.json")).unwrap();
+        }
     }
 
     #[test]
