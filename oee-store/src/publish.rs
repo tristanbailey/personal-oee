@@ -1,0 +1,412 @@
+//! Publishing a day's totals to its team (docs/TEAM_PLAN.md, T-04).
+//!
+//! After a day is saved, [`publish_day`] works out its totals and writes a
+//! [`TeamDaySummary`] into the team folder, raising the revision only when the
+//! totals change. A day is published only when:
+//!
+//! - it belongs to a team (`teams.json`),
+//! - the person is still in that team today (after a move the old team's copy
+//!   is frozen),
+//! - it is inside the team's edit window (older days are locked for the team),
+//! - its cycle time is the team's on that date.
+//!
+//! If the team folder can't be read or written, the date goes into an outbox
+//! (`outbox.json`) and [`flush_outbox`] tries again later. Publishing never
+//! stops the day from being saved.
+
+use std::collections::BTreeSet;
+use std::io;
+
+use chrono::NaiveDate;
+use oee_core::{Settings, Tracker, RULES_VERSION};
+use serde::{Deserialize, Serialize};
+
+use crate::membership::Memberships;
+use crate::store::{read_json, write_json, Store};
+use crate::team::{FolderChannel, SavedInputs, TeamChannel, TeamDaySummary};
+
+/// What happened to a day's team copy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Published {
+    /// The day doesn't belong to a team.
+    NoTeam,
+    /// Nothing is saved for the day (a holiday): nothing to publish.
+    NoDay,
+    /// The team already has these totals.
+    Unchanged { team_name: String, revision: u32 },
+    Published { team_name: String, revision: u32 },
+    /// Older than the team's edit window: the team copy stays as it was.
+    Locked { team_name: String, age_days: i64, window_days: u32 },
+    /// The person has moved on from that team: its copy is frozen.
+    Frozen { team_name: String },
+    /// Scored with a cycle time the team doesn't use on that date.
+    WrongCycle { team_name: String, day: u32, team: u32 },
+    /// The team folder couldn't be reached; the date is in the outbox.
+    Queued { team_name: String, reason: String },
+}
+
+impl Published {
+    /// One plain sentence for the person.
+    pub fn message(&self, date: NaiveDate) -> String {
+        match self {
+            Published::NoTeam => format!("{date} isn't in a team, so nothing was published."),
+            Published::NoDay => format!("Nothing is saved for {date}, so nothing was published."),
+            Published::Unchanged { team_name, .. } => format!("{team_name} already has {date} as it is."),
+            Published::Published { team_name, revision } => format!("{date} published to {team_name} (revision {revision})."),
+            Published::Locked { team_name, age_days, window_days } => format!(
+                "{date} is {age_days} days old, outside {team_name}'s {window_days}-day edit window: saved here, but the team copy is locked."
+            ),
+            Published::Frozen { team_name } => {
+                format!("You've moved on from {team_name}, so its copy of {date} is frozen. Saved here only.")
+            }
+            Published::WrongCycle { team_name, day, team } => format!(
+                "{date} uses {day}-minute blocks but {team_name} uses {team}, so it wasn't published."
+            ),
+            Published::Queued { team_name, reason } => {
+                format!("Couldn't reach {team_name}'s folder ({reason}). {date} will be published when it's back.")
+            }
+        }
+    }
+
+    /// A short code for the CLI.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Published::NoTeam => "no_team",
+            Published::NoDay => "no_day",
+            Published::Unchanged { .. } => "unchanged",
+            Published::Published { .. } => "published",
+            Published::Locked { .. } => "locked",
+            Published::Frozen { .. } => "frozen",
+            Published::WrongCycle { .. } => "wrong_cycle",
+            Published::Queued { .. } => "queued",
+        }
+    }
+}
+
+/// Who is publishing: fixed for a run of the app or CLI.
+#[derive(Debug, Clone)]
+pub struct Publisher {
+    pub app_version: String,
+    pub time_zone: String,
+}
+
+impl Publisher {
+    pub fn new(app_version: impl Into<String>) -> Self {
+        Self { app_version: app_version.into(), time_zone: local_time_zone() }
+    }
+}
+
+/// The machine's IANA time zone, for example "Europe/London": `TZ` if set,
+/// else where `/etc/localtime` points. Empty if neither says.
+pub fn local_time_zone() -> String {
+    if let Ok(tz) = std::env::var("TZ") {
+        let tz = tz.trim_start_matches(':');
+        if !tz.is_empty() {
+            return tz.to_string();
+        }
+    }
+    std::fs::read_link("/etc/localtime")
+        .ok()
+        .and_then(|p| {
+            let s = p.to_string_lossy().to_string();
+            s.split_once("zoneinfo/").map(|(_, tz)| tz.to_string())
+        })
+        .unwrap_or_default()
+}
+
+/// The settings a day on `date` should start with: the team's cycle time and
+/// target when the date belongs to a team whose folder can be read, otherwise
+/// `local` (which took the team's values on joining).
+pub fn settings_for(store: &Store, date: NaiveDate, local: Settings) -> Settings {
+    let Ok(ms) = store.load_memberships() else { return local };
+    let Some(m) = ms.on(date) else { return local };
+    match FolderChannel::new(&m.folder).team() {
+        Ok(cfg) => {
+            let s = cfg.setting_on(date);
+            Settings { cycle_minutes: s.cycle_minutes, base_target: s.base_target, ..local }
+        }
+        Err(_) => local,
+    }
+}
+
+/// `outbox.json`: dates waiting to be published.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Outbox {
+    #[serde(default)]
+    dates: BTreeSet<NaiveDate>,
+}
+
+fn outbox_path(store: &Store) -> std::path::PathBuf {
+    store.root().join("outbox.json")
+}
+
+fn load_outbox(store: &Store) -> Outbox {
+    read_json(&outbox_path(store)).ok().flatten().unwrap_or_default()
+}
+
+fn save_outbox(store: &Store, outbox: &Outbox) -> io::Result<()> {
+    if outbox.dates.is_empty() {
+        match std::fs::remove_file(outbox_path(store)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    } else {
+        write_json(&outbox_path(store), outbox)
+    }
+}
+
+/// Dates waiting in the outbox.
+pub fn queued(store: &Store) -> Vec<NaiveDate> {
+    load_outbox(store).dates.into_iter().collect()
+}
+
+/// The minute a day's totals are taken at: now for today, the whole day for a past date.
+fn minute_for(date: NaiveDate, today: NaiveDate, now: u32) -> u32 {
+    use std::cmp::Ordering::*;
+    match date.cmp(&today) {
+        Equal => now,
+        Less => 24 * 60,
+        Greater => 0,
+    }
+}
+
+/// Publish `date`'s totals to its team if the rules allow. `today` and `now`
+/// (minutes since midnight) are the clock; `local` is the person's settings.
+pub fn publish_day(store: &Store, date: NaiveDate, today: NaiveDate, now: u32, local: Settings, who: &Publisher) -> Published {
+    let outcome = try_publish(store, date, today, now, local, who);
+    let mut outbox = load_outbox(store);
+    let changed = if matches!(outcome, Published::Queued { .. }) {
+        outbox.dates.insert(date)
+    } else {
+        outbox.dates.remove(&date)
+    };
+    if changed {
+        // The outbox is a retry list; if it can't be saved the next save tries again.
+        let _ = save_outbox(store, &outbox);
+    }
+    outcome
+}
+
+fn try_publish(store: &Store, date: NaiveDate, today: NaiveDate, now: u32, local: Settings, who: &Publisher) -> Published {
+    let ms: Memberships = store.load_memberships().unwrap_or_default();
+    let Some(m) = ms.on(date) else { return Published::NoTeam };
+    let team_name = m.team_name.clone();
+    if ms.on(today).map(|c| &c.team) != Some(&m.team) {
+        return Published::Frozen { team_name };
+    }
+    let Ok(Some(record)) = store.load_day(date) else { return Published::NoDay };
+    let ch = FolderChannel::new(&m.folder);
+    let cfg = match ch.team() {
+        Ok(c) => c,
+        Err(e) => return Published::Queued { team_name, reason: e.to_string() },
+    };
+    let age_days = (today - date).num_days();
+    if age_days > i64::from(cfg.edit_window_days) {
+        return Published::Locked { team_name, age_days, window_days: cfg.edit_window_days };
+    }
+    let team_cycle = cfg.cycle_on(date);
+    if record.cycle_minutes != team_cycle {
+        return Published::WrongCycle { team_name, day: record.cycle_minutes, team: team_cycle };
+    }
+    let cycle = record.cycle_minutes;
+    let tracker = Tracker::resume(record, Settings { cycle_minutes: cycle, ..local }, minute_for(date, today, now));
+    let inputs = SavedInputs::from(tracker.inputs_at(minute_for(date, today, now)));
+    let existing = match ch.fetch(date, date) {
+        Ok(f) => {
+            if !f.not_ready.is_empty() {
+                return Published::Queued { team_name, reason: "the day's team file isn't readable yet".into() };
+            }
+            f.summaries.into_iter().find(|s| s.member == m.member)
+        }
+        Err(e) => return Published::Queued { team_name, reason: e.to_string() },
+    };
+    let mut summary = TeamDaySummary {
+        team: m.team.clone(),
+        member: m.member.clone(),
+        date,
+        time_zone: who.time_zone.clone(),
+        revision: 1,
+        cycle_minutes: cycle,
+        rules_version: RULES_VERSION,
+        app_version: who.app_version.clone(),
+        inputs,
+    };
+    if let Some(old) = existing {
+        if old.inputs == summary.inputs && old.cycle_minutes == cycle && old.rules_version == RULES_VERSION {
+            return Published::Unchanged { team_name, revision: old.revision };
+        }
+        summary.revision = old.revision + 1;
+    }
+    match ch.publish(&summary) {
+        Ok(()) => Published::Published { team_name, revision: summary.revision },
+        Err(e) => Published::Queued { team_name, reason: e.to_string() },
+    }
+}
+
+/// Try every date in the outbox again. Returns what happened to each.
+pub fn flush_outbox(store: &Store, today: NaiveDate, now: u32, local: Settings, who: &Publisher) -> Vec<(NaiveDate, Published)> {
+    queued(store)
+        .into_iter()
+        .map(|d| (d, publish_day(store, d, today, now, local, who)))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::membership::Membership;
+    use crate::team::{MemberInfo, TeamConfig};
+    use oee_core::{hm, DayRecord, MemberId, TeamId};
+    use std::path::PathBuf;
+
+    struct Setup {
+        base: PathBuf,
+        store: Store,
+        shared: PathBuf,
+    }
+
+    impl Drop for Setup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.base);
+        }
+    }
+
+    fn date(d: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(2027, 1, d).unwrap()
+    }
+
+    fn who() -> Publisher {
+        Publisher { app_version: "1.1.3".into(), time_zone: "Europe/London".into() }
+    }
+
+    /// Ana in Team A from the 4th, with the team folder at `shared`.
+    fn setup(name: &str) -> Setup {
+        let base = std::env::temp_dir().join(format!("oee-publish-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let store = Store::new(base.join("ana"));
+        let shared = base.join("Dropbox/team-a");
+        let team = TeamId::new("team-a").unwrap();
+        let ch = FolderChannel::create(&shared, &TeamConfig::new(team.clone(), "Team A", date(4), 20, 20)).unwrap();
+        let member = MemberId::new("ana-1").unwrap();
+        ch.save_member(&MemberInfo { id: member.clone(), name: "Ana".into(), joined: date(4), left: None }).unwrap();
+        let mut ms = Memberships::default();
+        ms.join(
+            Membership { team, team_name: "Team A".into(), member, name: "Ana".into(), folder: shared.clone(), from: date(4), to: None },
+            date(4),
+        )
+        .unwrap();
+        store.save_memberships(&ms).unwrap();
+        Setup { base, store, shared }
+    }
+
+    fn worked_day() -> DayRecord {
+        let mut r = DayRecord::new(hm(9, 0), hm(17, 40), vec![]);
+        r.add_downtime(hm(10, 0), hm(10, 40));
+        r
+    }
+
+    fn team_copy(s: &Setup, d: u32) -> Option<TeamDaySummary> {
+        FolderChannel::new(&s.shared).fetch(date(d), date(d)).unwrap().summaries.pop()
+    }
+
+    #[test]
+    fn a_saved_day_is_published_and_a_change_raises_the_revision() {
+        let s = setup("revision");
+        s.store.save_day(date(5), &worked_day()).unwrap();
+        let p = publish_day(&s.store, date(5), date(6), hm(9, 0), Settings::default(), &who());
+        assert_eq!(p, Published::Published { team_name: "Team A".into(), revision: 1 });
+        let first = team_copy(&s, 5).unwrap();
+        assert_eq!((first.inputs.work_points, first.inputs.losses.system_down), (24, 40));
+        assert_eq!(first.time_zone, "Europe/London");
+
+        // Saving again with nothing changed publishes nothing new.
+        let p = publish_day(&s.store, date(5), date(6), hm(9, 0), Settings::default(), &who());
+        assert_eq!(p.code(), "unchanged");
+
+        // Yesterday edited: one more lost block, revision 2.
+        let mut r = worked_day();
+        r.add_downtime(hm(14, 0), hm(14, 20));
+        s.store.save_day(date(5), &r).unwrap();
+        let p = publish_day(&s.store, date(5), date(6), hm(9, 0), Settings::default(), &who());
+        assert_eq!(p, Published::Published { team_name: "Team A".into(), revision: 2 });
+        assert_eq!(team_copy(&s, 5).unwrap().inputs.work_points, 23);
+    }
+
+    #[test]
+    fn a_day_outside_the_edit_window_is_locked_and_not_published() {
+        let s = setup("locked");
+        s.store.save_day(date(5), &worked_day()).unwrap();
+        let p = publish_day(&s.store, date(5), date(20), hm(9, 0), Settings::default(), &who());
+        assert_eq!(p, Published::Locked { team_name: "Team A".into(), age_days: 15, window_days: 14 });
+        assert!(p.message(date(5)).contains("locked"));
+        assert_eq!(team_copy(&s, 5), None);
+        assert_eq!(publish_day(&s.store, date(5), date(19), hm(9, 0), Settings::default(), &who()).code(), "published");
+    }
+
+    #[test]
+    fn todays_totals_are_taken_so_far() {
+        let s = setup("today");
+        s.store.save_day(date(5), &DayRecord::new(hm(9, 0), hm(17, 40), vec![])).unwrap();
+        publish_day(&s.store, date(5), date(5), hm(10, 0), Settings::default(), &who());
+        assert_eq!(team_copy(&s, 5).unwrap().inputs.work_points, 3);
+    }
+
+    #[test]
+    fn no_team_no_day_and_a_frozen_team_publish_nothing() {
+        let s = setup("frozen");
+        assert_eq!(publish_day(&s.store, date(3), date(5), 0, Settings::default(), &who()), Published::NoTeam);
+        assert_eq!(publish_day(&s.store, date(5), date(5), 0, Settings::default(), &who()), Published::NoDay);
+        s.store.save_day(date(5), &worked_day()).unwrap();
+        let mut ms = s.store.load_memberships().unwrap();
+        ms.leave(date(7)).unwrap();
+        s.store.save_memberships(&ms).unwrap();
+        assert_eq!(publish_day(&s.store, date(5), date(8), 0, Settings::default(), &who()).code(), "frozen");
+        assert_eq!(team_copy(&s, 5), None);
+    }
+
+    #[test]
+    fn a_day_on_the_wrong_cycle_time_is_not_published() {
+        let s = setup("cycle");
+        let ch = FolderChannel::new(&s.shared);
+        let mut cfg = ch.team().unwrap();
+        cfg.set_from(date(5), 40, 10);
+        ch.save_team(&cfg).unwrap();
+        s.store.save_day(date(5), &worked_day()).unwrap();
+        let p = publish_day(&s.store, date(5), date(5), hm(12, 0), Settings::default(), &who());
+        assert_eq!(p, Published::WrongCycle { team_name: "Team A".into(), day: 20, team: 40 });
+    }
+
+    #[test]
+    fn an_unreachable_folder_queues_the_day_and_the_outbox_sends_it_later() {
+        let s = setup("outbox");
+        s.store.save_day(date(5), &worked_day()).unwrap();
+        let away = s.base.join("Dropbox-away");
+        std::fs::rename(&s.shared, &away).unwrap();
+        let p = publish_day(&s.store, date(5), date(5), hm(12, 0), Settings::default(), &who());
+        assert_eq!(p.code(), "queued");
+        assert_eq!(queued(&s.store), [date(5)]);
+        // Still away: stays queued.
+        assert_eq!(flush_outbox(&s.store, date(5), hm(12, 5), Settings::default(), &who())[0].1.code(), "queued");
+        std::fs::rename(&away, &s.shared).unwrap();
+        let done = flush_outbox(&s.store, date(5), hm(12, 10), Settings::default(), &who());
+        assert_eq!(done[0].1.code(), "published");
+        assert!(queued(&s.store).is_empty());
+        assert!(!s.store.root().join("outbox.json").exists());
+        assert!(team_copy(&s, 5).is_some());
+    }
+
+    #[test]
+    fn a_day_starts_with_the_teams_cycle_time_and_target_for_its_date() {
+        let s = setup("settings");
+        let ch = FolderChannel::new(&s.shared);
+        let mut cfg = ch.team().unwrap();
+        cfg.set_from(date(12), 40, 10);
+        ch.save_team(&cfg).unwrap();
+        let local = Settings::default();
+        assert_eq!(settings_for(&s.store, date(11), local).cycle_minutes, 20);
+        let later = settings_for(&s.store, date(12), local);
+        assert_eq!((later.cycle_minutes, later.base_target, later.default_start), (40, 10, local.default_start));
+        // Not in a team that day: the person's own settings.
+        assert_eq!(settings_for(&s.store, date(1), local), local);
+    }
+}

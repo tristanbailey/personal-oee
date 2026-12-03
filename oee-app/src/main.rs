@@ -99,6 +99,14 @@ struct App {
     /// When the last frame ran, to notice the Mac waking from sleep.
     last_frame: chrono::DateTime<Local>,
     all_days_cache: Option<(std::time::Instant, Vec<(NaiveDate, oee_core::DayRecord)>)>,
+    /// T-04: publishes each saved day's totals to its team.
+    publisher: oee_store::publish::Publisher,
+    /// When today was last published and the outbox retried.
+    last_publish: std::time::Instant,
+    /// The clock's minute this frame, for publishing from the save helpers.
+    now: u32,
+    /// The last team message shown, so it isn't repeated every save.
+    last_team_message: Option<String>,
 }
 
 /// A week's records, reloaded when the week changes or every couple of seconds.
@@ -179,6 +187,10 @@ impl App {
             week_cache: None,
             export_form: export_screen::ExportForm::default(),
             all_days_cache: None,
+            publisher: oee_store::publish::Publisher::new(env!("CARGO_PKG_VERSION")),
+            last_publish: std::time::Instant::now(),
+            now: 0,
+            last_team_message: None,
             trend_range: trends_screen::Range::Weeks12,
             past_day: None,
             hotkey: None,
@@ -336,11 +348,48 @@ impl App {
             return;
         }
         match store.save_day(pd.date, record) {
-            Ok(()) => pd.last_saved = json,
+            Ok(()) => {
+                pd.last_saved = json;
+                let date = pd.date;
+                self.publish(date);
+            }
             Err(e) => {
                 let msg = format!("Couldn't save: {e}");
                 self.push_message(msg);
             }
+        }
+    }
+
+    /// T-04: publish `date` to its team. Says so only when the team copy
+    /// wasn't updated, and not twice in a row.
+    fn publish(&mut self, date: NaiveDate) {
+        use oee_store::publish::{publish_day, Published};
+        let Some(store) = &self.store else { return };
+        let p = publish_day(store, date, Local::now().date_naive(), self.now, self.settings.core, &self.publisher);
+        let worth_saying = matches!(
+            p,
+            Published::Locked { .. } | Published::Frozen { .. } | Published::WrongCycle { .. } | Published::Queued { .. }
+        );
+        if worth_saying {
+            let msg = p.message(date);
+            if self.last_team_message.as_deref() != Some(msg.as_str()) {
+                self.last_team_message = Some(msg.clone());
+                self.push_message(msg);
+            }
+        }
+    }
+
+    /// Once a minute: today's totals so far, and anything waiting in the outbox.
+    fn publish_periodically(&mut self) {
+        if self.last_publish.elapsed() < std::time::Duration::from_secs(60) {
+            return;
+        }
+        self.last_publish = std::time::Instant::now();
+        if let Some(store) = &self.store {
+            oee_store::publish::flush_outbox(store, Local::now().date_naive(), self.now, self.settings.core, &self.publisher);
+        }
+        if self.tracker.is_some() && self.unreadable.is_none() {
+            self.publish(self.today);
         }
     }
 
@@ -443,7 +492,10 @@ impl App {
             return;
         }
         match store.save_day(self.today, &t.record) {
-            Ok(()) => self.last_saved = json,
+            Ok(()) => {
+                self.last_saved = json;
+                self.publish(self.today);
+            }
             Err(e) => self.messages.push(format!("Couldn't save: {e}")),
         }
     }
@@ -526,6 +578,7 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         ctx.request_repaint_after(std::time::Duration::from_secs(1));
         let now = self.practice.apply(now_minutes());
+        self.now = now;
         let core = self.settings.core;
 
         // D-43: closing the window hides it; the app keeps running in the menu bar.
@@ -553,6 +606,7 @@ impl eframe::App for App {
             let notices = t.tick(now);
             self.note(notices);
         }
+        self.publish_periodically();
 
         // D-40: the system-wide shortcut works on any tab; D works in the window.
         let shortcut = self.hotkey.as_ref().is_some_and(|h| h.take_pressed());
@@ -877,8 +931,12 @@ impl eframe::App for App {
                 if ui.button("Start day").clicked() {
                     match start::validate_start(&input, now) {
                         Ok(at) => {
+                            // A team day starts with the team's cycle time and target.
+                            let day_settings = self.store.as_ref().map_or(core, |s| {
+                                oee_store::publish::settings_for(s, self.today, core)
+                            });
                             self.tracker =
-                                Some(Tracker::start_day(at, planned, core));
+                                Some(Tracker::start_day(at, planned, day_settings));
                             self.start_input = None;
                             self.start_error = None;
                         }
@@ -1021,6 +1079,60 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("oee-app-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    /// T-04: a data folder whose person is in Team A from `from`, with the
+    /// team folder beside it. Returns (data folder, team folder).
+    fn in_a_team(name: &str, from: NaiveDate) -> (std::path::PathBuf, std::path::PathBuf) {
+        use oee_core::{MemberId, TeamId};
+        use oee_store::membership::{Membership, Memberships};
+        use oee_store::team::{FolderChannel, TeamChannel, TeamConfig};
+        let base = temp_dir(name);
+        let (data, shared) = (base.join("data"), base.join("team-a"));
+        let team = TeamId::new("team-a").unwrap();
+        FolderChannel::create(&shared, &TeamConfig::new(team.clone(), "Team A", from, 20, 20)).unwrap();
+        let mut ms = Memberships::default();
+        let member = MemberId::new("ana-1").unwrap();
+        ms.join(Membership { team, team_name: "Team A".into(), member, name: "Ana".into(), folder: shared.clone(), from, to: None }, from)
+            .unwrap();
+        store::Store::new(&data).save_memberships(&ms).unwrap();
+        let _ = FolderChannel::new(&shared).team().unwrap();
+        (data, shared)
+    }
+
+    #[test]
+    fn saving_today_publishes_it_to_the_team() {
+        let today = Local::now().date_naive();
+        let (data, shared) = in_a_team("publish-today", today - chrono::Duration::days(30));
+        let mut app = App::open(Some(store::Store::new(&data)), today, hm(10, 0));
+        app.now = hm(10, 0);
+        app.tracker = Some(Tracker::start_day(hm(9, 0), vec![], Settings::default()));
+        app.save_if_changed();
+        let file = shared.join("members/ana-1/days").join(format!("{today}.json"));
+        assert!(file.exists(), "no team copy at {}", file.display());
+        assert!(app.messages.iter().all(|m| !m.contains("Team A")), "{:?}", app.messages);
+        let _ = std::fs::remove_dir_all(data.parent().unwrap());
+    }
+
+    #[test]
+    fn editing_a_day_older_than_the_edit_window_says_the_team_copy_is_locked() {
+        let today = Local::now().date_naive();
+        let old = today - chrono::Duration::days(20);
+        let (data, shared) = in_a_team("publish-locked", old - chrono::Duration::days(1));
+        let s = store::Store::new(&data);
+        s.save_day(old, &oee_core::DayRecord::new(hm(9, 0), hm(17, 40), vec![])).unwrap();
+        let mut app = App::open(Some(store::Store::new(&data)), today, hm(10, 0));
+        app.open_day(old);
+        let pd = app.past_day.as_mut().unwrap();
+        pd.record.as_mut().unwrap().add_downtime(hm(10, 0), hm(10, 40));
+        app.save_past_day_if_changed();
+        assert!(app.messages.iter().any(|m| m.contains("locked")), "{:?}", app.messages);
+        assert!(!shared.join("members/ana-1/days").join(format!("{old}.json")).exists());
+        // Saying it once is enough.
+        let count = app.messages.len();
+        app.publish(old);
+        assert_eq!(app.messages.len(), count);
+        let _ = std::fs::remove_dir_all(data.parent().unwrap());
     }
 
     #[test]

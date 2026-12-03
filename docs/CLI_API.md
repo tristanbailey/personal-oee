@@ -163,7 +163,7 @@ Category and type names are the kebab-case form of the PRD labels. `office-oee c
 
 ### 5.3a Teams (docs/TEAM_PLAN.md)
 
-A team lives in a shared folder; which team each of your dates belongs to is kept in `teams.json` in your own data folder. Joining, moving and leaving take effect **today if today's day hasn't been started, otherwise tomorrow**. Every write needs `--data-dir` or `--real` as usual; the shared folder is given with `--folder`.
+A team lives in a shared folder; which team each of your dates belongs to is kept in `teams.json` in your own data folder. After any `day` or `block` write that saves, the day is published to its team and the envelope gets a notice `{"type": "team", "code", "message"}`; `code` is `published`, `unchanged`, `locked` (outside the edit window), `frozen` (you've moved on from that team), `wrong_cycle`, `queued` (the folder couldn't be reached; retried on the next save) or `no_day`. Days with no team get no notice. `day start` on a team day uses the team's cycle time and target for that date. Joining, moving and leaving take effect **today if today's day hasn't been started, otherwise tomorrow**. Every write needs `--data-dir` or `--real` as usual; the shared folder is given with `--folder`.
 
 | Command | Does | Backed by |
 |---|---|---|

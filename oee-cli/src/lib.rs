@@ -223,7 +223,10 @@ where
         Err(e) => return failure(name, &e, cli.text),
     };
     match dispatch(&cli.command, &ctx) {
-        Ok(reply) => success(name, &ctx, &reply),
+        Ok(mut reply) => {
+            publish_after_save(&cli.command, &ctx, &mut reply);
+            success(name, &ctx, &reply)
+        }
         Err(e) => failure(name, &e, ctx.text),
     }
 }
@@ -276,6 +279,24 @@ fn dispatch(command: &Command, ctx: &Context) -> Result<Reply, CliError> {
         Command::Report(r) => report::run(ctx, r),
         Command::Export(e) => report::export(ctx, e),
         Command::Team(t) => team::run(ctx, t),
+    }
+}
+
+/// T-04: after a day or block write is saved, publish the day to its team (if
+/// any) and say what happened in a `team` notice. Never fails the command.
+fn publish_after_save(command: &Command, ctx: &Context, reply: &mut Reply) {
+    if !matches!(command, Command::Day(_) | Command::Block(_)) || reply.result["saved"] != json!(true) {
+        return;
+    }
+    let Ok(folder) = ctx.data_folder(false) else { return };
+    let store = oee_store::store::Store::new(folder);
+    let local = store.load_settings().ok().flatten().unwrap_or_default().core;
+    let who = oee_store::publish::Publisher::new(env!("CARGO_PKG_VERSION"));
+    // Anything waiting from an earlier save goes first.
+    oee_store::publish::flush_outbox(&store, ctx.now.date, ctx.now.minutes, local, &who);
+    let p = oee_store::publish::publish_day(&store, ctx.date, ctx.now.date, ctx.now.minutes, local, &who);
+    if p != oee_store::publish::Published::NoTeam {
+        reply.notices.push(json!({ "type": "team", "code": p.code(), "message": p.message(ctx.date) }));
     }
 }
 

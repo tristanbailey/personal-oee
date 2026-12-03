@@ -49,7 +49,7 @@ impl Store {
                 removed += remove(entry.path())?;
             }
         }
-        for name in ["calendar.json", "settings.json", "ui.json", "teams.json"] {
+        for name in ["calendar.json", "settings.json", "ui.json", "teams.json", "outbox.json"] {
             removed += remove(self.root.join(name))?;
         }
         Ok(removed)
@@ -58,7 +58,7 @@ impl Store {
     /// True when no day, calendar, settings or UI file is saved.
     pub fn is_empty(&self) -> bool {
         let days = fs::read_dir(self.root.join("days")).map_or(0, |d| d.flatten().count());
-        days == 0 && ["calendar.json", "settings.json", "ui.json", "teams.json"].iter().all(|n| !self.root.join(n).exists())
+        days == 0 && ["calendar.json", "settings.json", "ui.json", "teams.json", "outbox.json"].iter().all(|n| !self.root.join(n).exists())
     }
 
     fn day_path(&self, date: NaiveDate) -> PathBuf {

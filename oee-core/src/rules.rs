@@ -7,6 +7,10 @@ use serde::{Deserialize, Serialize};
 /// day files saved before the setting existed.
 pub const BLOCK_MINUTES: u32 = 20;
 
+/// The scoring rules' version, saved in each published team day (T-07).
+/// Raise it when a change to the rules changes a day's totals.
+pub const RULES_VERSION: u32 = 1;
+
 /// The shortest cycle time the setting accepts.
 pub const MIN_CYCLE_MINUTES: u32 = 5;
 

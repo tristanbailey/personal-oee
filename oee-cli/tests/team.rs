@@ -186,3 +186,74 @@ fn settings_set_warns_about_an_unreachable_target_but_saves_it() {
     let v = s.ok("ana", MON, &["settings", "set", "--target", "26"]);
     assert_eq!(v["notices"].as_array().unwrap().len(), 0);
 }
+
+fn team_day(s: &Sandbox, team: &str, who_prefix: &str, date: &str) -> Option<Value> {
+    let members = s.root.join("Dropbox").join(team).join("members");
+    let dir = std::fs::read_dir(&members).ok()?.flatten().find(|e| e.file_name().to_string_lossy().starts_with(who_prefix))?;
+    let text = std::fs::read_to_string(dir.path().join("days").join(format!("{date}.json"))).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+fn team_notice(v: &Value) -> Value {
+    v["notices"].as_array().unwrap().iter().find(|n| n["type"] == "team").cloned().unwrap_or(Value::Null)
+}
+
+#[test]
+fn saving_a_day_publishes_it_and_editing_yesterday_raises_the_revision() {
+    let s = Sandbox::new("publish");
+    let a = s.shared("team-a");
+    s.ok("ana", MON, &["team", "create", "--folder", &a, "--name", "Team A", "--as", "Ana"]);
+    let v = s.ok("ana", "2027-01-04T09:00", &["day", "start"]);
+    assert_eq!(team_notice(&v)["code"], "published");
+    s.ok("ana", "2027-01-04T10:00", &["day", "toggle"]);
+    s.ok("ana", "2027-01-04T10:40", &["day", "toggle"]);
+    let first = team_day(&s, "team-a", "ana-", "2027-01-04").unwrap();
+    assert!(first["revision"].as_u64().unwrap() >= 2);
+    assert!(first.get("notes").is_none());
+
+    // The next day, yesterday is corrected: the team copy changes.
+    let before = first["revision"].as_u64().unwrap();
+    let v = s.ok("ana", "2027-01-05T09:00", &["--date", "2027-01-04", "block", "categorise", "--blocks", "10:00..10:20", "--category", "idle"]);
+    assert_eq!(team_notice(&v)["code"], "published");
+    let after = team_day(&s, "team-a", "ana-", "2027-01-04").unwrap();
+    assert_eq!(after["revision"].as_u64().unwrap(), before + 1);
+    assert_eq!(after["inputs"]["losses"]["idle"], 40);
+    assert_eq!(after["inputs"]["losses"]["system_down"], 0);
+}
+
+#[test]
+fn editing_a_day_outside_the_edit_window_says_the_team_copy_is_locked() {
+    let s = Sandbox::new("locked");
+    let a = s.shared("team-a");
+    s.ok("ana", MON, &["team", "create", "--folder", &a, "--name", "Team A", "--as", "Ana"]);
+    s.ok("ana", "2027-01-04T17:40", &["--date", "2027-01-04", "day", "start", "--at", "09:00"]);
+    let before = team_day(&s, "team-a", "ana-", "2027-01-04").unwrap();
+    let v = s.ok("ana", "2027-01-25T09:00", &["--date", "2027-01-04", "block", "rework", "--blocks", "09:00"]);
+    let n = team_notice(&v);
+    assert_eq!(n["code"], "locked");
+    assert!(n["message"].as_str().unwrap().contains("locked"), "{n}");
+    assert_eq!(team_day(&s, "team-a", "ana-", "2027-01-04").unwrap(), before);
+}
+
+#[test]
+fn a_day_started_after_a_team_change_uses_the_new_cycle_time_and_target() {
+    let s = Sandbox::new("start-settings");
+    let a = s.shared("team-a");
+    s.ok("ana", MON, &["team", "create", "--folder", &a, "--name", "Team A", "--as", "Ana"]);
+    s.ok("ben", MON, &["team", "join", "--folder", &a, "--as", "Ben"]);
+    s.ok("ana", MON, &["team", "set", "--cycle", "40", "--target", "10"]);
+    // Ben's own settings still say 20 minutes; his next day follows the team.
+    let v = s.ok("ben", "2027-01-05T09:00", &["day", "start"]);
+    assert_eq!(team_notice(&v)["code"], "published");
+    let d = team_day(&s, "team-a", "ben-", "2027-01-05").unwrap();
+    assert_eq!(d["cycle_minutes"], 40);
+    let v = s.ok("ben", "2027-01-05T17:40", &["report", "day"]);
+    assert_eq!(v["result"]["inputs"]["target_points"], 10);
+}
+
+#[test]
+fn a_day_with_no_team_publishes_nothing_and_says_nothing() {
+    let s = Sandbox::new("solo");
+    let v = s.ok("ana", "2027-01-04T09:00", &["day", "start"]);
+    assert_eq!(team_notice(&v), Value::Null);
+}

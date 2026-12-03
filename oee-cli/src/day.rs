@@ -251,7 +251,9 @@ fn start(ctx: &Context, at: Option<&str>) -> Result<Reply, CliError> {
         None => o.settings.core.default_start,
     };
     let planned = planned_for(&o.calendar, ctx.date);
-    let mut t = Tracker::start_day(start, planned, o.settings.core);
+    // A team day starts with the team's cycle time and target for that date.
+    let settings = oee_store::publish::settings_for(&o.store, ctx.date, o.settings.core);
+    let mut t = Tracker::start_day(start, planned, settings);
     let notices = t.tick(now);
     let saved = save(ctx, &o, &t)?;
     Ok(Reply { result: with_saved(state_json(ctx, &t), saved), notices: notices_json(&notices) })
