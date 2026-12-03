@@ -156,7 +156,7 @@ impl Store {
 /// than guessed at.
 pub const FORMAT_VERSION: u32 = 1;
 
-fn write_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
+pub(crate) fn write_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
@@ -171,7 +171,7 @@ fn write_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
 }
 
 /// `Ok(None)` when the file doesn't exist yet.
-fn read_json<T: DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
+pub(crate) fn read_json<T: DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
     match fs::read(path) {
         Ok(bytes) => {
             let doc: serde_json::Value = serde_json::from_slice(&bytes).map_err(io::Error::other)?;

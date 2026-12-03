@@ -10,6 +10,7 @@
 //! - [`lock`]: the lock file the open app holds, so the CLI doesn't write underneath it.
 //! - [`calendar`]: adding weekly break and meeting entries, with the form's checks.
 //! - [`weekly`]: week, trend and over-capacity figures from saved days.
+//! - [`team`]: team files in a shared folder, and the team channel.
 //! - [`export_range`]: which dates to export, and writing the CSV files.
 
 pub mod calendar;
@@ -23,4 +24,5 @@ pub mod settings;
 pub mod start;
 pub mod store;
 pub mod tabs;
+pub mod team;
 pub mod weekly;
