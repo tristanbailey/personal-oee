@@ -14,7 +14,8 @@ Each task has an ID (T-xx) and a "Done when" check, as in `DESKTOP_BACKLOG.md`.
 |---|---|---|
 | Are members on one office network? | No | No LAN-only design (no Bonjour hub, no peer-to-peer on the local network) |
 | Who sees team figures? | Members; one of them reports to management | The app gets a team view and the CLI gives a report to pass on. "Lead" is not a role in the app (T-Q9) |
-| Same cycle time across a team? | Yes, for now | The team sets the cycle time; members' apps follow it |
+| Same cycle time across a team? | Yes, for now | The team sets the cycle time and the target together; members' apps follow both |
+| Target when the cycle time changes? | The team sets a new target with it | Team settings show the most points possible in a normal day and warn, but still save, when the target is above it (PRD FR-046a, D-63) |
 | Can it run as a service? | Yes | A small server is allowed when it's needed |
 | T-Q1 Who sees each member's figures? | Everyone in the team | Every member sees team totals and each member's figures |
 | T-Q2 Can a member keep a day private? | No | Every worked day is published. Only days with nothing logged (holidays) are left out |
@@ -67,7 +68,7 @@ A day with nothing logged (a holiday) is not published, so it drops out of team 
 ## Team figures
 
 - **Pool, then score.** Team day and team week figures add up members' `DayInputs` and then apply the formulas once, just like the week (FR-051, `week::week_report`). Never average members' OEE.
-- **One cycle time.** `team.json` holds the cycle time. On joining, the app uses it. A summary whose `cycle_minutes` differs is not published, and the app says why. Reports skip and list any that turn up anyway.
+- **One cycle time and one target.** `team.json` holds the cycle time and the base target. On joining, the app uses both. Each summary's `inputs.target_points` comes from the team's target on that date. A summary whose `cycle_minutes` differs is not published, and the app says why. Reports skip and list any that turn up anyway.
 - Target points already differ by day length (FR-047) and pool correctly as they are.
 
 ## Moving to another team
@@ -78,7 +79,7 @@ A member picks their team in the app. They are in one team on any date, or in no
 - **The app warns before confirming**, naming the date the move starts: "From <date> your days count for <new team>. Days before that stay with <old team> and won't change." A move that starts tomorrow is shown as pending until midnight and can be cancelled.
 - **Past days stay where they were.** Days up to the move stay published to the old team, and their team copy is frozen when the move takes effect, even if the old team's edit window is still open. Editing one of those days changes only the member's own copy.
 - **The day file records its team.** At Start day the app writes the day's `team` (team id and member id) into the day file, the way `scored_with` records the settings. A day without `team` (every day before this feature, and days with no team) is never published. New field, `#[serde(default)]`, so old files still load.
-- **The new team's cycle time starts with the new team.** The first day in the new team uses that team's cycle time. Earlier days keep their own (`cycle_minutes` is already stored per day).
+- **The new team's cycle time and target start with the new team.** The first day in the new team uses that team's settings. Earlier days keep their own (`cycle_minutes` is already stored per day).
 - **The old team sees a former member** from the move date (T-Q5). The new team sees a new member from the move date, with no history before it.
 - **Membership history is kept locally** in `teams.json` in the data folder: one entry per team with team id, member id, folder (or server), `from` and `to` dates. `team_for(date)` looks up which team a date belongs to and is used when building past-day views.
 
@@ -100,7 +101,7 @@ Make pooling across teams something the code can't do, not just something the sc
 pub trait TeamChannel {
     fn publish(&self, summary: &TeamDaySummary) -> Result<()>;
     fn fetch(&self, team: &TeamId, from: NaiveDate, to: NaiveDate) -> Result<Vec<TeamDaySummary>>;
-    fn team(&self, team: &TeamId) -> Result<TeamConfig>;   // name, cycle_minutes, version
+    fn team(&self, team: &TeamId) -> Result<TeamConfig>;   // name, cycle_minutes, base_target, version
 }
 ```
 
@@ -110,7 +111,7 @@ The app publishes after `save_if_changed` writes today's day file, and whenever 
 
 ```
 <shared folder>/
-  team.json                     # team id, name, cycle_minutes (+ any pending change and its date), edit_window_days, data_format
+  team.json                     # team id, name, cycle_minutes and base_target (+ any pending change and its date), edit_window_days, data_format
   members/<member-id>/
     member.json                 # display name, joined date, left date (if any)
     days/YYYY-MM-DD.json        # TeamDaySummary
@@ -142,7 +143,7 @@ Everyone in a team sees the team totals **and** each member's figures (T-Q1). No
 
 - **Members:** a Team screen in the app with team day and team week figures, the loss breakdown, and a row per member. Former members appear in past weeks, marked as former (T-Q5).
 - **Whoever reports to management:** the same Team screen, plus `office-oee team report --team <id> --week [--text|--json|--csv]` with per-member rows. The CLI already produces reports for agents, so they or their agent can build a weekly report from it. There is no lead role: every member gets the same screens and commands.
-- **Team settings:** any member can change the edit window (applies at once) or the cycle time. A cycle-time change applies from the next day for everyone, so no day changes cycle part-way; summaries are checked against the cycle time in force on their date.
+- **Team settings:** any member can change the edit window (applies at once) or the cycle time and target. Cycle time and target change together and apply from the next day for everyone, so no day changes part-way; summaries are checked against the cycle time in force on their date. As in the app's Settings (D-63), the most points possible in a normal day is shown next to the target, and a target above it is warned about but allowed.
 
 ## Tasks
 
@@ -150,7 +151,7 @@ Everyone in a team sees the team totals **and** each member's figures (T-Q1). No
 
 - [ ] T-01 `oee-core`: `TeamId`, `MemberId`, `TeamDaySummary`, `TeamAggregate` (one team only, refuses mismatched cycle). Done when: pooling 3 members' Appendix A days gives the same figures as summing them by hand, and a summary from another team is an error.
 - [ ] T-02 `oee-store`: `TeamChannel` trait and `FolderChannel`, plus `team.json` and `member.json` read and write. Done when: two temporary data folders that share one team folder each see the other's summaries.
-- [ ] T-03 CLI: `team create`, `team join <folder>`, `team leave`, `team status`, `team set` (cycle time from the next day, edit window), plus entries in `catalogue.rs` and `CLI_API.md`. Done when: `team join` adopts the team's cycle time, `team leave` sets the left date and keeps the member's days, and `team status` lists members, former members and last published dates.
+- [ ] T-03 CLI: `team create`, `team join <folder>`, `team leave`, `team status`, `team set` (cycle time and target from the next day, with the D-63 warning; edit window), plus entries in `catalogue.rs` and `CLI_API.md`. Done when: `team join` adopts the team's cycle time and target, `team leave` sets the left date and keeps the member's days, and `team status` lists members, former members and last published dates.
 - [ ] T-04 App: publish the summary when a day is saved or edited inside the edit window, with an outbox queue for when the folder isn't available. Done when: editing yesterday raises its revision and the new figures reach the team folder, and editing a day outside the window says the team copy is locked and publishes nothing.
 - [ ] T-05 CLI: `team report --day|--week` with text, JSON and CSV output and per-member rows, for reporting to management. Done when: the week report matches T-01's pooling, lists skipped summaries with reasons, and shows when a week mixes rules versions.
 - [ ] T-06 App: Team screen (team day and week, loss breakdown, a row per member, former members marked). Done when: it shows the same numbers as `team report`.
