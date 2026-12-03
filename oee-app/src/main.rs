@@ -408,7 +408,10 @@ impl App {
         }
         self.last_publish = std::time::Instant::now();
         if let Some(store) = &self.store {
-            oee_store::publish::flush_outbox(store, Local::now().date_naive(), self.now, self.settings.core, &self.publisher);
+            let today = Local::now().date_naive();
+            // T-07: recent days under new scoring rules (once per version), then the outbox.
+            oee_store::publish::republish_for_rules(store, today, self.now, self.settings.core, &self.publisher);
+            oee_store::publish::flush_outbox(store, today, self.now, self.settings.core, &self.publisher);
         }
         if self.tracker.is_some() && self.unreadable.is_none() {
             self.publish(self.today);

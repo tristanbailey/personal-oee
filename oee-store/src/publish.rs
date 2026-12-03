@@ -92,11 +92,13 @@ impl Published {
 pub struct Publisher {
     pub app_version: String,
     pub time_zone: String,
+    /// The scoring rules days are published under: `oee_core::RULES_VERSION`.
+    pub rules_version: u32,
 }
 
 impl Publisher {
     pub fn new(app_version: impl Into<String>) -> Self {
-        Self { app_version: app_version.into(), time_zone: local_time_zone() }
+        Self { app_version: app_version.into(), time_zone: local_time_zone(), rules_version: RULES_VERSION }
     }
 }
 
@@ -138,6 +140,9 @@ pub fn settings_for(store: &Store, date: NaiveDate, local: Settings) -> Settings
 struct Outbox {
     #[serde(default)]
     dates: BTreeSet<NaiveDate>,
+    /// T-07: the rules version days were last republished under; 0 before T-07.
+    #[serde(default)]
+    rules_version: u32,
 }
 
 fn outbox_path(store: &Store) -> std::path::PathBuf {
@@ -149,7 +154,8 @@ fn load_outbox(store: &Store) -> Outbox {
 }
 
 fn save_outbox(store: &Store, outbox: &Outbox) -> io::Result<()> {
-    if outbox.dates.is_empty() {
+    // Nothing queued and no rules version to remember: no file.
+    if *outbox == Outbox::default() {
         match std::fs::remove_file(outbox_path(store)) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
@@ -241,12 +247,12 @@ fn try_publish(store: &Store, date: NaiveDate, today: NaiveDate, now: u32, local
         time_zone: who.time_zone.clone(),
         revision: 1,
         cycle_minutes: cycle,
-        rules_version: RULES_VERSION,
+        rules_version: who.rules_version,
         app_version: who.app_version.clone(),
         inputs,
     };
     if let Some(old) = existing {
-        if old.inputs == summary.inputs && old.cycle_minutes == cycle && old.rules_version == RULES_VERSION {
+        if old.inputs == summary.inputs && old.cycle_minutes == cycle && old.rules_version == who.rules_version {
             return Published::Unchanged { team_name, revision: old.revision };
         }
         summary.revision = old.revision + 1;
@@ -263,6 +269,42 @@ pub fn flush_outbox(store: &Store, today: NaiveDate, now: u32, local: Settings, 
         .into_iter()
         .map(|d| (d, publish_day(store, d, today, now, local, who)))
         .collect()
+}
+
+/// T-07: when the scoring rules have gone up since the last run, republish
+/// every saved day still inside its team's edit window, so recent team figures
+/// all use the new rules. Older days keep their summaries (the team report
+/// notes the mix). Runs once per rules version; returns what it did.
+pub fn republish_for_rules(store: &Store, today: NaiveDate, now: u32, local: Settings, who: &Publisher) -> Vec<(NaiveDate, Published)> {
+    if load_outbox(store).rules_version >= who.rules_version {
+        return Vec::new();
+    }
+    let ms: Memberships = store.load_memberships().unwrap_or_default();
+    if ms.entries.is_empty() {
+        // Not in a team: nothing to republish, and nothing to remember.
+        return Vec::new();
+    }
+    // The widest edit window among the teams; publish_day locks each day by its own team's.
+    let window = ms
+        .entries
+        .iter()
+        .filter_map(|m| FolderChannel::new(&m.folder).team().ok())
+        .map(|c| c.edit_window_days)
+        .max()
+        .unwrap_or(crate::team::DEFAULT_EDIT_WINDOW_DAYS);
+    let oldest = today - chrono::Duration::days(i64::from(window));
+    let done: Vec<(NaiveDate, Published)> = store
+        .list_days()
+        .into_iter()
+        .filter(|d| (oldest..=today).contains(d))
+        .map(|d| (d, publish_day(store, d, today, now, local, who)))
+        .collect();
+    // Days that couldn't be reached sit in the outbox and are retried under
+    // the new version, so the version is recorded either way.
+    let mut outbox = load_outbox(store);
+    outbox.rules_version = who.rules_version;
+    let _ = save_outbox(store, &outbox);
+    done
 }
 
 #[cfg(test)]
@@ -290,7 +332,7 @@ mod tests {
     }
 
     fn who() -> Publisher {
-        Publisher { app_version: "1.1.3".into(), time_zone: "Europe/London".into() }
+        Publisher { app_version: "1.1.3".into(), time_zone: "Europe/London".into(), rules_version: 1 }
     }
 
     /// Ana in Team A from the 4th, with the team folder at `shared`.
@@ -376,6 +418,32 @@ mod tests {
         s.store.save_memberships(&ms).unwrap();
         assert_eq!(publish_day(&s.store, date(5), date(8), 0, Settings::default(), &who()).code(), "frozen");
         assert_eq!(team_copy(&s, 5), None);
+    }
+
+    #[test]
+    fn new_rules_republish_the_days_inside_the_edit_window_only() {
+        let s = setup("rules");
+        for d in [5, 20, 25] {
+            s.store.save_day(date(d), &worked_day()).unwrap();
+            publish_day(&s.store, date(d), date(d), hm(18, 0), Settings::default(), &who());
+        }
+        // The first run after updating checks recent days once; under the same
+        // rules nothing changes.
+        let first = republish_for_rules(&s.store, date(26), hm(9, 0), Settings::default(), &who());
+        assert!(first.iter().all(|(_, p)| p.code() == "unchanged"), "{first:?}");
+        assert!(republish_for_rules(&s.store, date(26), hm(9, 0), Settings::default(), &who()).is_empty());
+        let v2 = Publisher { rules_version: 2, ..who() };
+        let done = republish_for_rules(&s.store, date(26), hm(9, 0), Settings::default(), &v2);
+        assert_eq!(done.iter().map(|(d, p)| (*d, p.code())).collect::<Vec<_>>(), [(date(20), "published"), (date(25), "published")]);
+        assert_eq!(team_copy(&s, 20).map(|t| (t.rules_version, t.revision)), Some((2, 2)));
+        assert_eq!(team_copy(&s, 25).map(|t| t.rules_version), Some(2));
+        // The 5th is 21 days back, outside the 14-day window: left alone.
+        assert_eq!(team_copy(&s, 5).map(|t| (t.rules_version, t.revision)), Some((1, 1)));
+        // Once is enough.
+        assert!(republish_for_rules(&s.store, date(26), hm(10, 0), Settings::default(), &v2).is_empty());
+        // The team report shows the mix.
+        let r = crate::team_report::team_report(&FolderChannel::new(&s.shared), date(1), date(31)).unwrap();
+        assert!(r.mixed_rules());
     }
 
     #[test]
