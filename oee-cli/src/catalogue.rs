@@ -306,6 +306,17 @@ pub const COMMANDS: &[Command] = &[
         args: &[],
     },
     Command {
+        name: "team report",
+        summary: "A team's week (or day): pooled figures, a row per member and per day, skipped days with reasons, and whether the rules versions mix",
+        writes: false,
+        args: &[
+            ("--week-of <DATE>", "any date in the week (default: the week of --date)"),
+            ("--day", "just --date instead of a week"),
+            ("--csv", "also return the per-member CSV in `csv`"),
+            ("--folder <PATH>", "report on this team folder instead of your own team's"),
+        ],
+    },
+    Command {
         name: "team set",
         summary: "Change the team's cycle time and target (together, from tomorrow) or its edit window (now); a target above the most points possible is warned about, not refused",
         writes: true,
@@ -496,6 +507,18 @@ pub fn schema_for(name: &str) -> Option<Value> {
             ("team", json!({ "type": ["object", "null"], "description": "id, name, folder, setting {from, cycle_minutes, target, max_points, reachable}, pending_setting, edit_window_days" })),
             ("members", json!({ "type": "array", "description": "id, name, joined, left, former, you, last_published" })),
             ("not_ready", json!({ "type": "integer", "description": "day files there but not readable yet" })),
+        ]),
+        "team report" => object(&[
+            ("team", json!({ "type": "object", "description": "id, name" })),
+            ("period", json!({ "type": "object", "description": "kind (week|day), from, to" })),
+            ("pooled", json!({ "type": "object", "description": "member_days, members, metrics, inputs: the team pooled (FR-051)" })),
+            ("members", json!({ "type": "array", "description": "member, name, former, member_days, metrics, inputs" })),
+            ("days", json!({ "type": "array", "description": "date, member_days, members, metrics, inputs" })),
+            ("skipped", json!({ "type": "array", "description": "member, name, date, reason" })),
+            ("rules_versions", json!({ "type": "array", "items": { "type": "integer" } })),
+            ("mixed_rules", json!({ "type": "boolean" })),
+            ("not_ready", json!({ "type": "integer" })),
+            ("csv", json!({ "type": ["string", "null"], "description": "with --csv: a row per member and the pooled team" })),
         ]),
         "team set" => object(&[
             ("team", string()),

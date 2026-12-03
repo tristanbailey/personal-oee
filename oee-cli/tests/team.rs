@@ -252,8 +252,63 @@ fn a_day_started_after_a_team_change_uses_the_new_cycle_time_and_target() {
 }
 
 #[test]
+fn deleting_a_day_takes_it_out_of_the_team() {
+    let s = Sandbox::new("delete");
+    let a = s.shared("team-a");
+    s.ok("ana", MON, &["team", "create", "--folder", &a, "--name", "Team A", "--as", "Ana"]);
+    s.ok("ana", "2027-01-04T09:00", &["day", "start"]);
+    assert!(team_day(&s, "team-a", "ana-", "2027-01-04").is_some());
+    let v = s.ok("ana", "2027-01-04T09:05", &["day", "delete", "--yes"]);
+    assert_eq!(team_notice(&v)["code"], "withdrawn");
+    assert!(team_day(&s, "team-a", "ana-", "2027-01-04").is_none());
+}
+
+#[test]
 fn a_day_with_no_team_publishes_nothing_and_says_nothing() {
     let s = Sandbox::new("solo");
     let v = s.ok("ana", "2027-01-04T09:00", &["day", "start"]);
     assert_eq!(team_notice(&v), Value::Null);
+}
+
+#[test]
+fn team_report_pools_the_members_days_and_lists_each_member() {
+    let s = Sandbox::new("report");
+    let a = s.shared("team-a");
+    s.ok("ana", MON, &["team", "create", "--folder", &a, "--name", "Team A", "--as", "Ana"]);
+    s.ok("ben", MON, &["team", "join", "--folder", &a, "--as", "Ben"]);
+    // Ana works Mon and Tue with a stop; Ben works Mon only.
+    for (who, date) in [("ana", "2027-01-04"), ("ana", "2027-01-05"), ("ben", "2027-01-04")] {
+        s.ok(who, &format!("{date}T17:40"), &["--date", date, "day", "start", "--at", "09:00"]);
+    }
+    s.ok("ana", "2027-01-05T17:40", &["--date", "2027-01-05", "block", "set-type", "--block", "10:00", "--type", "lost"]);
+
+    let v = s.ok("ben", "2027-01-08T12:00", &["team", "report", "--week-of", "2027-01-05", "--csv"]);
+    let r = &v["result"];
+    assert_eq!((r["period"]["from"].as_str(), r["period"]["to"].as_str()), (Some("2027-01-04"), Some("2027-01-10")));
+    assert_eq!((r["pooled"]["member_days"].as_u64(), r["pooled"]["members"].as_u64()), (Some(3), Some(2)));
+    // Pooled = each member's own days added up.
+    let mut work = 0;
+    let mut target = 0;
+    for (who, date) in [("ana", "2027-01-04"), ("ana", "2027-01-05"), ("ben", "2027-01-04")] {
+        let d = &s.ok(who, "2027-01-08T12:00", &["--date", date, "report", "day"])["result"]["inputs"];
+        work += d["work_points"].as_u64().unwrap();
+        target += d["target_points"].as_u64().unwrap();
+    }
+    assert_eq!(r["pooled"]["inputs"]["work_points"].as_u64(), Some(work));
+    assert_eq!(r["pooled"]["inputs"]["target_points"].as_u64(), Some(target));
+    let names: Vec<&str> = r["members"].as_array().unwrap().iter().map(|m| m["name"].as_str().unwrap()).collect();
+    assert_eq!(names.len(), 2);
+    assert_eq!(r["days"].as_array().unwrap().len(), 2);
+    assert_eq!((r["mixed_rules"].as_bool(), r["skipped"].as_array().unwrap().len()), (Some(false), 0));
+    let csv = r["csv"].as_str().unwrap();
+    assert_eq!(csv.lines().count(), 4);
+    assert!(csv.lines().last().unwrap().starts_with("Team A (pooled),3,"));
+
+    // One day, and another person reading the same folder.
+    let v = s.ok("ana", "2027-01-08T12:00", &["--date", "2027-01-05", "team", "report", "--day"]);
+    assert_eq!(v["result"]["pooled"]["member_days"], 1);
+    let v = s.ok("zed", "2027-01-08T12:00", &["team", "report", "--week-of", "2027-01-04", "--folder", &a]);
+    assert_eq!(v["result"]["pooled"]["member_days"], 3);
+    s.err("zed", "2027-01-08T12:00", &["team", "report"], 3, "no_team");
+    s.err("zed", "2027-01-08T12:00", &["team", "report", "--day", "--week-of", "2027-01-04", "--folder", &a], 2, "conflicting_flags");
 }

@@ -32,6 +32,8 @@ pub enum Published {
     NoTeam,
     /// Nothing is saved for the day (a holiday): nothing to publish.
     NoDay,
+    /// The day was deleted, so its team copy was taken out too.
+    Withdrawn { team_name: String },
     /// The team already has these totals.
     Unchanged { team_name: String, revision: u32 },
     Published { team_name: String, revision: u32 },
@@ -51,6 +53,7 @@ impl Published {
         match self {
             Published::NoTeam => format!("{date} isn't in a team, so nothing was published."),
             Published::NoDay => format!("Nothing is saved for {date}, so nothing was published."),
+            Published::Withdrawn { team_name } => format!("{date} was deleted, so it was taken out of {team_name}'s figures."),
             Published::Unchanged { team_name, .. } => format!("{team_name} already has {date} as it is."),
             Published::Published { team_name, revision } => format!("{date} published to {team_name} (revision {revision})."),
             Published::Locked { team_name, age_days, window_days } => format!(
@@ -73,6 +76,7 @@ impl Published {
         match self {
             Published::NoTeam => "no_team",
             Published::NoDay => "no_day",
+            Published::Withdrawn { .. } => "withdrawn",
             Published::Unchanged { .. } => "unchanged",
             Published::Published { .. } => "published",
             Published::Locked { .. } => "locked",
@@ -194,7 +198,8 @@ fn try_publish(store: &Store, date: NaiveDate, today: NaiveDate, now: u32, local
     if ms.on(today).map(|c| &c.team) != Some(&m.team) {
         return Published::Frozen { team_name };
     }
-    let Ok(Some(record)) = store.load_day(date) else { return Published::NoDay };
+    // An unreadable day file is left alone: never publish or withdraw a guess.
+    let Ok(record) = store.load_day(date) else { return Published::NoDay };
     let ch = FolderChannel::new(&m.folder);
     let cfg = match ch.team() {
         Ok(c) => c,
@@ -204,6 +209,15 @@ fn try_publish(store: &Store, date: NaiveDate, today: NaiveDate, now: u32, local
     if age_days > i64::from(cfg.edit_window_days) {
         return Published::Locked { team_name, age_days, window_days: cfg.edit_window_days };
     }
+    let Some(record) = record else {
+        // Deleted (or never saved): a team copy from before is taken back out,
+        // as a day with nothing logged is never in team figures.
+        return match ch.withdraw(&m.member, date) {
+            Ok(true) => Published::Withdrawn { team_name },
+            Ok(false) => Published::NoDay,
+            Err(e) => Published::Queued { team_name, reason: e.to_string() },
+        };
+    };
     let team_cycle = cfg.cycle_on(date);
     if record.cycle_minutes != team_cycle {
         return Published::WrongCycle { team_name, day: record.cycle_minutes, team: team_cycle };
@@ -362,6 +376,28 @@ mod tests {
         s.store.save_memberships(&ms).unwrap();
         assert_eq!(publish_day(&s.store, date(5), date(8), 0, Settings::default(), &who()).code(), "frozen");
         assert_eq!(team_copy(&s, 5), None);
+    }
+
+    #[test]
+    fn deleting_a_day_takes_its_team_copy_out_inside_the_edit_window_only() {
+        let s = setup("withdraw");
+        s.store.save_day(date(5), &worked_day()).unwrap();
+        s.store.save_day(date(6), &worked_day()).unwrap();
+        publish_day(&s.store, date(5), date(6), hm(9, 0), Settings::default(), &who());
+        publish_day(&s.store, date(6), date(6), hm(17, 0), Settings::default(), &who());
+        s.store.delete_day(date(5)).unwrap();
+        let p = publish_day(&s.store, date(5), date(7), hm(9, 0), Settings::default(), &who());
+        assert_eq!(p, Published::Withdrawn { team_name: "Team A".into() });
+        assert_eq!(team_copy(&s, 5), None);
+        assert_eq!(publish_day(&s.store, date(5), date(7), hm(9, 0), Settings::default(), &who()), Published::NoDay);
+        // Outside the window the team copy stays.
+        s.store.delete_day(date(6)).unwrap();
+        assert_eq!(publish_day(&s.store, date(6), date(30), hm(9, 0), Settings::default(), &who()).code(), "locked");
+        assert!(team_copy(&s, 6).is_some());
+        // An unreadable day file is never treated as deleted.
+        std::fs::write(s.store.root().join("days/2027-01-06.json"), b"{bad").unwrap();
+        assert_eq!(publish_day(&s.store, date(6), date(7), hm(9, 0), Settings::default(), &who()), Published::NoDay);
+        assert!(team_copy(&s, 6).is_some());
     }
 
     #[test]

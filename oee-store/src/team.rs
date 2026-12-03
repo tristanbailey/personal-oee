@@ -214,6 +214,9 @@ pub trait TeamChannel {
     fn members(&self) -> io::Result<Vec<MemberInfo>>;
     fn save_member(&self, member: &MemberInfo) -> io::Result<()>;
     fn publish(&self, summary: &TeamDaySummary) -> io::Result<()>;
+    /// Take a member's day out of the team (the day was deleted). Returns
+    /// whether there was one.
+    fn withdraw(&self, member: &MemberId, date: NaiveDate) -> io::Result<bool>;
     /// Every readable summary dated `from..=to`, oldest first.
     fn fetch(&self, from: NaiveDate, to: NaiveDate) -> io::Result<Fetched>;
 }
@@ -316,6 +319,14 @@ impl TeamChannel for FolderChannel {
 
     fn publish(&self, summary: &TeamDaySummary) -> io::Result<()> {
         write_json(&self.day_path(&summary.member, summary.date), summary)
+    }
+
+    fn withdraw(&self, member: &MemberId, date: NaiveDate) -> io::Result<bool> {
+        match fs::remove_file(self.day_path(member, date)) {
+            Ok(()) => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        }
     }
 
     fn fetch(&self, from: NaiveDate, to: NaiveDate) -> io::Result<Fetched> {

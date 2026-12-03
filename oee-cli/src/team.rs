@@ -53,6 +53,21 @@ pub enum TeamCommand {
     CancelMove,
     /// Your team, its settings and its members.
     Status,
+    /// The team's figures for a week (default) or a day: pooled, per member, per day, and what was skipped.
+    Report {
+        /// One day (--date) instead of a week.
+        #[arg(long)]
+        day: bool,
+        /// Any date in the week (default: the week of --date).
+        #[arg(long, value_name = "DATE")]
+        week_of: Option<String>,
+        /// Also return the per-member CSV in `csv`.
+        #[arg(long)]
+        csv: bool,
+        /// A team folder to report on instead of your own team's.
+        #[arg(long, value_name = "PATH")]
+        folder: Option<PathBuf>,
+    },
     /// Change the team's cycle time and target (from tomorrow) or edit window (now).
     Set {
         #[arg(long, value_name = "MINUTES")]
@@ -73,6 +88,7 @@ impl TeamCommand {
             TeamCommand::Leave => "team leave",
             TeamCommand::CancelMove => "team cancel-move",
             TeamCommand::Status => "team status",
+            TeamCommand::Report { .. } => "team report",
             TeamCommand::Set { .. } => "team set",
         }
     }
@@ -85,6 +101,7 @@ pub fn run(ctx: &Context, cmd: &TeamCommand) -> Result<Reply, CliError> {
         TeamCommand::Leave => leave(ctx),
         TeamCommand::CancelMove => cancel_move(ctx),
         TeamCommand::Status => status(ctx),
+        TeamCommand::Report { day, week_of, csv, folder } => report(ctx, *day, week_of.as_deref(), *csv, folder.as_deref()),
         TeamCommand::Set { cycle, target, edit_window } => set(ctx, cycle.as_deref(), target.as_deref(), *edit_window),
     }
 }
@@ -407,4 +424,77 @@ fn set(ctx: &Context, cycle: Option<&str>, target: Option<&str>, edit_window: Op
         }),
         notices,
     })
+}
+
+fn totals_json(t: &oee_core::TeamTotals) -> Value {
+    json!({
+        "member_days": t.member_days,
+        "members": t.members,
+        "metrics": crate::view::metrics_json(&t.metrics),
+        "inputs": crate::view::inputs_json(&t.inputs),
+    })
+}
+
+fn report(ctx: &Context, day: bool, week_of: Option<&str>, csv: bool, folder: Option<&Path>) -> Result<Reply, CliError> {
+    let (from, to) = if day {
+        if week_of.is_some() {
+            return Err(CliError::usage("conflicting_flags", "Give --day or --week-of, not both."));
+        }
+        (ctx.date, ctx.date)
+    } else {
+        let date = match week_of {
+            Some(t) => crate::day::parse_date(t, "--week-of")?,
+            None => ctx.date,
+        };
+        let monday = oee_store::weekly::week_start(date);
+        (monday, monday + chrono::Duration::days(6))
+    };
+    let folder = match folder {
+        Some(f) => f.to_path_buf(),
+        None => {
+            let o = open(ctx, false)?;
+            let ms = load_memberships(&o)?;
+            ms.on(from)
+                .or_else(|| ms.on(to))
+                .or_else(|| ms.open())
+                .map(|m| m.folder.clone())
+                .ok_or_else(|| {
+                    CliError::new(Exit::NotFound, "no_team", "You're not in a team for those dates.")
+                        .hint("Join one with `team join`, or name a team folder with --folder.")
+                })?
+        }
+    };
+    let ch = FolderChannel::new(&folder);
+    let r = oee_store::team_report::team_report(&ch, from, to).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            CliError::new(Exit::NotFound, "no_team", format!("There is no team in {}.", folder.display()))
+        } else {
+            team_err("Couldn't read the team", e)
+        }
+    })?;
+    Ok(json!({
+        "team": { "id": r.config.id.as_str(), "name": r.config.name },
+        "period": { "kind": if day { "day" } else { "week" }, "from": from.to_string(), "to": to.to_string() },
+        "pooled": totals_json(&r.pooled),
+        "members": r.members.iter().map(|m| {
+            let mut v = totals_json(&m.totals);
+            v["member"] = json!(m.id.as_str());
+            v["name"] = json!(m.name);
+            v["former"] = json!(m.former);
+            v
+        }).collect::<Vec<_>>(),
+        "days": r.days.iter().map(|(d, t)| {
+            let mut v = totals_json(t);
+            v["date"] = json!(d.to_string());
+            v
+        }).collect::<Vec<_>>(),
+        "skipped": r.skipped.iter().map(|k| json!({
+            "member": k.member.as_str(), "name": k.name, "date": k.date.to_string(), "reason": k.reason,
+        })).collect::<Vec<_>>(),
+        "rules_versions": r.rules_versions,
+        "mixed_rules": r.mixed_rules(),
+        "not_ready": r.not_ready,
+        "csv": if csv { Value::String(r.csv()) } else { Value::Null },
+    })
+    .into())
 }
