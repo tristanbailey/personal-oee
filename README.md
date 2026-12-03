@@ -24,7 +24,7 @@ What the app does:
 
 ## Versions
 
-The current version is in `Cargo.toml`. After each completed change the patch number goes up by 0.0.1 (`scripts/bump-version.sh`); the owner decides when a bigger release is made (PRD NFR-003).
+The current version is in `Cargo.toml`. After each completed change to code the patch number goes up by 0.0.1 (`scripts/bump-version.sh`); changes with no new code, such as docs, don't change it; the owner decides when a bigger release is made (PRD NFR-003).
 
 ## Build and run
 
