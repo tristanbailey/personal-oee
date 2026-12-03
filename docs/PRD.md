@@ -162,7 +162,7 @@ _Speed, privacy, offline use, platforms._
 
 - **NFR-001** — Desktop application written in **Rust**.
 - **NFR-002** — Must register a **system-wide keyboard shortcut** (FR-011a).
-- **NFR-003** — **Versioning.** The version lives in the workspace `Cargo.toml` (shown by `office-oee version`) and in the app bundle (`scripts/bundle.sh`). After each future task or change to code is completed, **raise the patch number by 0.0.1** (1.0.0 → 1.0.1 → 1.0.2) in the same commit; `scripts/bump-version.sh` does it. Code means anything that changes the built app or CLI (Rust source, dependencies, the bundle script). A change with no new code, such as docs or plans, leaves the version as it is. A minor or major release (1.1.0, 2.0.0) is decided by the owner and is never made automatically. The saved-file format (`data_format`) has its own number and changes only when the file layout does.
+- **NFR-003** — **Versioning.** The version lives in the workspace `Cargo.toml` (shown by `office-oee version`) and in the app bundle (`scripts/bundle.sh`). After each future task or change to code is completed, **raise the patch number by 0.0.1** (1.0.0 → 1.0.1 → 1.0.2) in the same commit; `scripts/bump-version.sh` does it. Code means anything that changes the built app or CLI (Rust source, dependencies, the bundle script). A change with no new code, such as docs or plans, leaves the version as it is. A minor or major release (1.1.0, 2.0.0) is decided by the owner and is never made automatically. The commit that raises the version is tagged in git with it, prefixed `v`: version 1.1.9 is tag `v1.1.9`. The saved-file format (`data_format`) has its own number and changes only when the file layout does.
 
 ## 7. Data Model (draft)
 _Entities and key fields._
@@ -280,3 +280,4 @@ _Weekly totals: 2,600 day min, 550 planned, 400 downtime, 74 points against a ta
 - 2026-11-01 — Versioning rule: patch version +0.0.1 after each completed change; the owner decides bigger releases (NFR-003)
 - 2026-12-03 — Target set together with the cycle time; Settings shows the most points possible and warns, without refusing, when the target is above it (FR-046a)
 - 2026-12-03 — Versioning rule: only changes to code raise the patch version; docs-only changes don't (NFR-003)
+- 2026-12-03 — Versioning rule: each commit that raises the version is tagged `v<version>`, for example `v1.1.9` (NFR-003)
