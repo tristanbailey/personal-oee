@@ -15,6 +15,7 @@ mod past_day;
 mod practice;
 mod reminder;
 mod settings;
+mod team_screen;
 mod theme;
 mod reopen;
 mod tray;
@@ -107,6 +108,9 @@ struct App {
     now: u32,
     /// The last team message shown, so it isn't repeated every save.
     last_team_message: Option<String>,
+    /// T-06: the Monday of the week on the Team tab, and its figures, refreshed every 5 seconds.
+    team_monday: NaiveDate,
+    team_cache: Option<(std::time::Instant, NaiveDate, team_screen::TeamState)>,
 }
 
 /// A week's records, reloaded when the week changes or every couple of seconds.
@@ -191,6 +195,8 @@ impl App {
             last_publish: std::time::Instant::now(),
             now: 0,
             last_team_message: None,
+            team_monday: week_screen::week_start(today),
+            team_cache: None,
             trend_range: trends_screen::Range::Weeks12,
             past_day: None,
             hotkey: None,
@@ -377,6 +383,22 @@ impl App {
                 self.push_message(msg);
             }
         }
+    }
+
+    /// T-06: rebuild the Team tab's figures when stale (5 s) or for another week.
+    fn refresh_team(&mut self) {
+        let fresh = self
+            .team_cache
+            .as_ref()
+            .is_some_and(|(at, monday, _)| *monday == self.team_monday && at.elapsed().as_secs() < 5);
+        if fresh {
+            return;
+        }
+        let state = match &self.store {
+            Some(store) => team_screen::build(store, self.team_monday, Local::now().date_naive(), self.settings.core),
+            None => team_screen::TeamState::NoTeam,
+        };
+        self.team_cache = Some((std::time::Instant::now(), self.team_monday, state));
     }
 
     /// Once a minute: today's totals so far, and anything waiting in the outbox.
@@ -770,6 +792,10 @@ impl eframe::App for App {
             let mut open_date = None;
             let mut save_settings = false;
             let mut export_now = None;
+            let mut team_go = None;
+            if self.tab == tabs::Tab::Team {
+                self.refresh_team();
+            }
             egui::CentralPanel::default().show(ctx, |ui| match self.tab {
                 tabs::Tab::Week => {
                     let working = week_view.as_ref().map_or(0, |v| v.working_days);
@@ -803,6 +829,11 @@ impl eframe::App for App {
                     core.cycle_minutes,
                 ),
                 tabs::Tab::Settings => save_settings = settings::show(ui, &mut self.settings_form),
+                tabs::Tab::Team => {
+                    if let Some((_, _, state)) = &self.team_cache {
+                        team_go = team_screen::show(ui, state, self.team_monday);
+                    }
+                }
                 _ => {}
             });
             if save_settings {
@@ -813,6 +844,10 @@ impl eframe::App for App {
             }
             if let Some(m) = go_to {
                 self.week_monday = m;
+            }
+            if let Some(m) = team_go {
+                self.team_monday = m;
+                self.team_cache = None;
             }
             if let Some(date) = open_date {
                 self.open_day(date);
