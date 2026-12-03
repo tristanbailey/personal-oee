@@ -193,3 +193,14 @@ fn weekly_calendar_repeats_by_weekday() {
     assert_eq!(mon[0].label, "Stand-up", "sorted by start time");
     assert_eq!(cal.windows_for(Weekday::Wed), vec![]);
 }
+
+#[test]
+fn max_points_is_the_whole_blocks_in_a_normal_day() {
+    // FR-046a, D-63.
+    let s = oee_core::Settings::default();
+    assert_eq!(s.max_points(), 26);
+    let forty = oee_core::Settings { cycle_minutes: 40, ..s };
+    assert_eq!(forty.max_points(), 13);
+    let short = oee_core::Settings { default_end: oee_core::hm(17, 0), ..s };
+    assert_eq!(short.max_points(), 24);
+}

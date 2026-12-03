@@ -270,6 +270,51 @@ pub const COMMANDS: &[Command] = &[
             ("--stdout days|blocks|totals", "return one file's text in the result"),
         ],
     },
+    Command {
+        name: "team create",
+        summary: "Start a team in a shared folder with your cycle time and target, and join it (a move if you're in another team)",
+        writes: true,
+        args: &[
+            ("--folder <PATH>", "the shared folder, for example in Dropbox; must not hold a team"),
+            ("--name <NAME>", "the team's name"),
+            ("--as <YOUR NAME>", "your name as the team sees it"),
+            ("--id <ID>", "team id, lowercase letters, digits and '-' (default: from the name)"),
+        ],
+    },
+    Command {
+        name: "team join",
+        summary: "Join the team in a shared folder and use its cycle time and target; from today if today's day hasn't started, else tomorrow",
+        writes: true,
+        args: &[("--folder <PATH>", "the team's shared folder"), ("--as <YOUR NAME>", "your name as the team sees it")],
+    },
+    Command {
+        name: "team leave",
+        summary: "Leave your team from today if today's day hasn't started, else tomorrow; published days stay",
+        writes: true,
+        args: &[],
+    },
+    Command {
+        name: "team cancel-move",
+        summary: "Cancel a move to another team that hasn't started yet",
+        writes: true,
+        args: &[],
+    },
+    Command {
+        name: "team status",
+        summary: "Your team, its cycle time, target, most points possible, edit window, members and last published dates",
+        writes: false,
+        args: &[],
+    },
+    Command {
+        name: "team set",
+        summary: "Change the team's cycle time and target (together, from tomorrow) or its edit window (now); a target above the most points possible is warned about, not refused",
+        writes: true,
+        args: &[
+            ("--cycle <MINUTES>", "block length, checked like `settings set`"),
+            ("--target <POINTS>", "daily target"),
+            ("--edit-window <DAYS>", "1 to 365"),
+        ],
+    },
 ];
 
 pub const GLOBAL_FLAGS: &[(&str, &str)] = &[
@@ -360,6 +405,7 @@ pub fn schema_for(name: &str) -> Option<Value> {
             ("end", string()),
             ("target", json!({ "type": "integer" })),
             ("cycle_minutes", json!({ "type": "integer", "description": "block length in minutes (default 20)" })),
+            ("max_points", json!({ "type": "integer", "description": "most Work points possible in a normal day (FR-046a)" })),
             ("shortcut", json!({ "type": "object", "description": "label, ctrl, alt, shift, cmd, key" })),
             ("goal", json!({ "type": "object", "description": "enabled, percent" })),
         ]),
@@ -422,6 +468,40 @@ pub fn schema_for(name: &str) -> Option<Value> {
             ("weekdays_note", string()),
             ("files", json!({ "type": ["object", "null"], "description": "written, days, blocks, totals (paths)" })),
             ("csv", json!({ "type": ["string", "null"], "description": "the file's text with --stdout" })),
+        ]),
+        "team create" | "team join" => object(&[
+            ("membership", json!({ "type": "object", "description": "team, team_name, member, name, folder, from, to" })),
+            ("from", string()),
+            ("today_counts", json!({ "type": "boolean", "description": "true when today's day counts for the team" })),
+            ("moved_from", json!({ "type": ["object", "null"], "description": "team, team_name, last_day: the team you moved out of" })),
+            ("settings", json!({ "type": "object", "description": "cycle_minutes, target: your settings, now the team's" })),
+            ("created", json!({ "type": "boolean" })),
+            ("saved", json!({ "type": "boolean" })),
+        ]),
+        "team leave" => object(&[
+            ("team", string()),
+            ("team_name", string()),
+            ("last_day", string()),
+            ("today_counts", json!({ "type": "boolean" })),
+            ("saved", json!({ "type": "boolean" })),
+        ]),
+        "team cancel-move" => object(&[
+            ("cancelled", json!({ "type": "object", "description": "the membership that was waiting" })),
+            ("staying_in", json!({ "type": ["object", "null"] })),
+            ("saved", json!({ "type": "boolean" })),
+        ]),
+        "team status" => object(&[
+            ("member_of", json!({ "type": ["object", "null"], "description": "your membership on --date, or the open one" })),
+            ("pending_move", json!({ "type": ["object", "null"] })),
+            ("team", json!({ "type": ["object", "null"], "description": "id, name, folder, setting {from, cycle_minutes, target, max_points, reachable}, pending_setting, edit_window_days" })),
+            ("members", json!({ "type": "array", "description": "id, name, joined, left, former, you, last_published" })),
+            ("not_ready", json!({ "type": "integer", "description": "day files there but not readable yet" })),
+        ]),
+        "team set" => object(&[
+            ("team", string()),
+            ("setting", json!({ "type": "object", "description": "from, cycle_minutes, target, max_points, reachable" })),
+            ("edit_window_days", json!({ "type": "integer" })),
+            ("saved", json!({ "type": "boolean" })),
         ]),
         "day delete" => object(&[
             ("date", string()),

@@ -35,8 +35,8 @@ impl Store {
         &self.root
     }
 
-    /// Delete every file the app keeps: days, calendar, settings and UI
-    /// state. The folder stays. Returns how many files were removed.
+    /// Delete every file the app keeps: days, calendar, settings, UI
+    /// state and team memberships. The folder stays. Returns how many files were removed.
     pub fn clear(&self) -> io::Result<usize> {
         let mut removed = 0;
         let remove = |path: PathBuf| match fs::remove_file(&path) {
@@ -49,7 +49,7 @@ impl Store {
                 removed += remove(entry.path())?;
             }
         }
-        for name in ["calendar.json", "settings.json", "ui.json"] {
+        for name in ["calendar.json", "settings.json", "ui.json", "teams.json"] {
             removed += remove(self.root.join(name))?;
         }
         Ok(removed)
@@ -58,7 +58,7 @@ impl Store {
     /// True when no day, calendar, settings or UI file is saved.
     pub fn is_empty(&self) -> bool {
         let days = fs::read_dir(self.root.join("days")).map_or(0, |d| d.flatten().count());
-        days == 0 && ["calendar.json", "settings.json", "ui.json"].iter().all(|n| !self.root.join(n).exists())
+        days == 0 && ["calendar.json", "settings.json", "ui.json", "teams.json"].iter().all(|n| !self.root.join(n).exists())
     }
 
     fn day_path(&self, date: NaiveDate) -> PathBuf {
@@ -147,6 +147,15 @@ impl Store {
 
     pub fn load_calendar(&self) -> io::Result<Option<WeeklyCalendar>> {
         read_json(&self.calendar_path())
+    }
+
+    /// Which team each date belongs to (`teams.json`). No file means no team.
+    pub fn load_memberships(&self) -> io::Result<crate::membership::Memberships> {
+        Ok(read_json(&self.root.join("teams.json"))?.unwrap_or_default())
+    }
+
+    pub fn save_memberships(&self, m: &crate::membership::Memberships) -> io::Result<()> {
+        write_json(&self.root.join("teams.json"), m)
     }
 }
 

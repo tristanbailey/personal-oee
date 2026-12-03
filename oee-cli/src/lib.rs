@@ -13,6 +13,7 @@ pub mod day;
 pub mod output;
 pub mod report;
 pub mod sim;
+pub mod team;
 pub mod view;
 
 use std::path::PathBuf;
@@ -96,6 +97,9 @@ pub enum Command {
     /// Export CSV files.
     #[command(subcommand)]
     Export(report::ExportCommand),
+    /// Teams: create, join, leave, cancel-move, status, set.
+    #[command(subcommand)]
+    Team(team::TeamCommand),
 }
 
 impl Command {
@@ -113,6 +117,7 @@ impl Command {
             Command::Check => "check",
             Command::Report(r) => r.name(),
             Command::Export(e) => e.name(),
+            Command::Team(t) => t.name(),
         }
     }
 }
@@ -185,6 +190,11 @@ impl Context {
             }
         }
         Ok(folder)
+    }
+
+    /// The system clock in nanoseconds, for ids that only need to differ.
+    pub fn system_nanos(&self) -> u64 {
+        self.system.timestamp_nanos_opt().unwrap_or_default() as u64
     }
 
     fn stamp(&self) -> Stamp {
@@ -265,6 +275,7 @@ fn dispatch(command: &Command, ctx: &Context) -> Result<Reply, CliError> {
         Command::Check => data::check(ctx),
         Command::Report(r) => report::run(ctx, r),
         Command::Export(e) => report::export(ctx, e),
+        Command::Team(t) => team::run(ctx, t),
     }
 }
 

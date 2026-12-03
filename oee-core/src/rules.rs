@@ -88,6 +88,14 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// FR-046a: the most Work points possible in a normal day, the whole blocks
+    /// from the default start to the default finish (26 at 20 minutes). A
+    /// target above it can't be reached in a normal day; it is warned about,
+    /// not refused.
+    pub fn max_points(&self) -> u32 {
+        self.default_end.saturating_sub(self.default_start) / self.cycle_minutes.max(1)
+    }
+
     /// Daily target Work points for a day running `start..end`.
     ///
     /// FR-046, FR-047, FR-047a: base target, plus 1 per extra 20 minutes from an
