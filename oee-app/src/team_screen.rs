@@ -406,7 +406,7 @@ mod tests {
         let store = Store::new(base.join("data"));
         let mut ms = Memberships::default();
         ms.join(
-            Membership { team, team_name: "Team A".into(), member: MemberId::new("ana-1").unwrap(), name: "Ana".into(), folder: shared.clone(), from: date(1), to: None },
+            Membership { team, team_name: "Team A".into(), member: MemberId::new("ana-1").unwrap(), name: "Ana".into(), folder: shared.clone(), from: date(1), to: None, replaces: None },
             date(1),
         )
         .unwrap();

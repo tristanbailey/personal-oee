@@ -1243,7 +1243,7 @@ mod tests {
         FolderChannel::create(&shared, &TeamConfig::new(team.clone(), "Team A", from, 20, 20)).unwrap();
         let mut ms = Memberships::default();
         let member = MemberId::new("ana-1").unwrap();
-        ms.join(Membership { team, team_name: "Team A".into(), member, name: "Ana".into(), folder: shared.clone(), from, to: None }, from)
+        ms.join(Membership { team, team_name: "Team A".into(), member, name: "Ana".into(), folder: shared.clone(), from, to: None, replaces: None }, from)
             .unwrap();
         store::Store::new(&data).save_memberships(&ms).unwrap();
         let _ = FolderChannel::new(&shared).team().unwrap();

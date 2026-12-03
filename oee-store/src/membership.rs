@@ -27,6 +27,11 @@ pub struct Membership {
     /// Last day that counts, once they leave or move.
     #[serde(default)]
     pub to: Option<NaiveDate>,
+    /// T-09: the membership (by its member id) this one's move ended, so
+    /// cancelling the move reopens that one and no other. `None` for a first
+    /// join, a join after leaving, and entries saved before T-09.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<MemberId>,
 }
 
 impl Membership {
@@ -91,8 +96,9 @@ impl Memberships {
     }
 
     /// Join `new.team` from `new.from`. Any open membership ends the day
-    /// before. Returns the membership that was ended, so its team can be told.
-    pub fn join(&mut self, new: Membership, today: NaiveDate) -> Result<Option<Membership>, MoveError> {
+    /// before, and the new one records it in `replaces`. Returns the
+    /// membership that was ended, so its team can be told.
+    pub fn join(&mut self, mut new: Membership, today: NaiveDate) -> Result<Option<Membership>, MoveError> {
         if let Some(p) = self.pending(today) {
             return Err(MoveError::MovePending { team_name: p.team_name.clone(), from: p.from });
         }
@@ -102,6 +108,8 @@ impl Memberships {
             }
         }
         let ended = self.end_open(new.from);
+        // Only a membership still kept can be reopened by a cancel.
+        new.replaces = ended.as_ref().filter(|e| self.entries.iter().any(|m| m.member == e.member)).map(|e| e.member.clone());
         self.entries.push(new);
         Ok(ended)
     }
@@ -114,16 +122,22 @@ impl Memberships {
         Ok(self.end_open(from).expect("an open membership"))
     }
 
-    /// Undo a move that hasn't started: drop it and reopen the one before.
-    /// Returns (the dropped move, the reopened membership).
+    /// Undo a move that hasn't started: drop it and reopen the membership
+    /// that move ended, if it ended one. A membership the person left on
+    /// their own stays ended (T-09). Returns (the dropped move, the reopened membership).
     pub fn cancel_pending(&mut self, today: NaiveDate) -> Option<(Membership, Option<Membership>)> {
         let ix = self.entries.iter().position(|m| m.from > today)?;
         let dropped = self.entries.remove(ix);
         let day_before = dropped.from.pred_opt()?;
-        let reopened = self.entries.iter_mut().find(|m| m.to == Some(day_before)).map(|m| {
-            m.to = None;
-            m.clone()
-        });
+        let replaced = dropped.replaces.as_ref();
+        let reopened = self
+            .entries
+            .iter_mut()
+            .find(|m| Some(&m.member) == replaced && m.to == Some(day_before))
+            .map(|m| {
+                m.to = None;
+                m.clone()
+            });
         Some((dropped, reopened))
     }
 
@@ -193,6 +207,7 @@ mod tests {
             folder: format!("/shared/{team}").into(),
             from: date(from),
             to: None,
+            replaces: None,
         }
     }
 
@@ -234,6 +249,22 @@ mod tests {
         assert_eq!(ms.entries.len(), 1);
         assert_eq!(ms.on(date(20)).unwrap().team.as_str(), "a");
         assert_eq!(ms.cancel_pending(date(11)), None);
+    }
+
+    #[test]
+    fn cancelling_a_join_after_leaving_does_not_reopen_the_team_that_was_left() {
+        // T-09: leave after starting today (last day the 11th), then join B
+        // from the 12th. Cancelling the join leaves the person in no team.
+        let mut ms = Memberships::default();
+        ms.join(m("a", 4), date(4)).unwrap();
+        ms.leave(date(12)).unwrap();
+        assert_eq!(ms.join(m("b", 12), date(11)).unwrap(), None);
+        let (dropped, reopened) = ms.cancel_pending(date(11)).unwrap();
+        assert_eq!(dropped.team.as_str(), "b");
+        assert_eq!(reopened, None);
+        assert_eq!(ms.open(), None);
+        assert_eq!(ms.on(date(11)).unwrap().to, Some(date(11)), "the left team keeps its last day");
+        assert_eq!(ms.on(date(12)), None);
     }
 
     #[test]

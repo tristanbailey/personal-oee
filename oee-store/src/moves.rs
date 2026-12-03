@@ -117,8 +117,11 @@ pub fn plan_join(
         folder: folder.to_path_buf(),
         from,
         to: None,
+        replaces: None,
     };
-    let ended = ms.join(entry.clone(), today).map_err(MoveFailure::Rule)?;
+    let ended = ms.join(entry, today).map_err(MoveFailure::Rule)?;
+    // As saved, with the membership it replaces (T-09).
+    let entry = ms.entries.last().cloned().expect("just joined");
     let settings = adopt(settings, cfg, from).map_err(MoveFailure::SettingsDontFit)?;
     Ok(JoinPlan { memberships: ms, entry, ended, settings, today })
 }

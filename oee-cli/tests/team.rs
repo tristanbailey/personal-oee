@@ -103,6 +103,29 @@ fn joining_after_starting_the_day_counts_from_tomorrow() {
 }
 
 #[test]
+fn cancelling_a_join_made_after_leaving_does_not_rejoin_the_old_team() {
+    // T-09: Ben leaves Team A after starting his day, joins Team B (from
+    // tomorrow), then cancels. He is in no team, and Team A still has him leaving.
+    let s = Sandbox::new("leave-join-cancel");
+    let (a, b) = (s.shared("team-a"), s.shared("team-b"));
+    s.ok("ana", MON, &["team", "create", "--folder", &a, "--name", "Team A", "--as", "Ana"]);
+    s.ok("eli", MON, &["team", "create", "--folder", &b, "--name", "Team B", "--as", "Eli"]);
+    s.ok("ben", MON, &["team", "join", "--folder", &a, "--as", "Ben"]);
+    s.ok("ben", "2027-01-06T09:00", &["day", "start"]);
+    s.ok("ben", "2027-01-06T12:00", &["team", "leave"]);
+    let v = s.ok("ben", "2027-01-06T13:00", &["team", "join", "--folder", &b, "--as", "Ben"]);
+    assert_eq!(v["result"]["moved_from"], Value::Null);
+    let v = s.ok("ben", "2027-01-06T14:00", &["team", "cancel-move"]);
+    assert_eq!(v["result"]["staying_in"], Value::Null);
+
+    let st = &s.ok("ben", "2027-01-07T08:00", &["team", "status"])["result"];
+    assert_eq!((&st["member_of"], &st["pending_move"]), (&Value::Null, &Value::Null));
+    let st = &s.ok("ana", "2027-01-07T08:00", &["team", "status"])["result"];
+    let ben = st["members"].as_array().unwrap().iter().find(|m| m["name"] == "Ben").unwrap();
+    assert_eq!((ben["left"].as_str(), ben["former"].as_bool()), (Some("2027-01-06"), Some(true)));
+}
+
+#[test]
 fn leaving_sets_the_last_day_and_keeps_the_member_listed_as_former() {
     let s = Sandbox::new("leave");
     let a = s.shared("team-a");

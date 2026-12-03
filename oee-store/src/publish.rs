@@ -351,7 +351,7 @@ mod tests {
         ch.save_member(&MemberInfo { id: member.clone(), name: "Ana".into(), joined: date(4), left: None }).unwrap();
         let mut ms = Memberships::default();
         ms.join(
-            Membership { team, team_name: "Team A".into(), member, name: "Ana".into(), folder: shared.clone(), from: date(4), to: None },
+            Membership { team, team_name: "Team A".into(), member, name: "Ana".into(), folder: shared.clone(), from: date(4), to: None, replaces: None },
             date(4),
         )
         .unwrap();
