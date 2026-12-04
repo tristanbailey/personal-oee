@@ -313,14 +313,12 @@ fn try_publish(store: &Store, date: NaiveDate, today: NaiveDate, now: u32, local
     let cycle = record.cycle_minutes;
     let tracker = Tracker::resume(record, Settings { cycle_minutes: cycle, ..local }, minute_for(date, today, now));
     let inputs = SavedInputs::from(tracker.inputs_at(minute_for(date, today, now)));
-    let existing = match ch.fetch(date, date) {
-        Ok(f) => {
-            if !f.not_ready.is_empty() {
-                return Published::Queued { team_name, reason: "the day's team file isn't readable yet".into() };
-            }
-            f.summaries.into_iter().find(|s| s.member == m.member)
-        }
-        Err(e) => return Published::Queued { team_name, reason: e.to_string() },
+    // T-14: only the person's own file for the date; a teammate's file that
+    // hasn't synced yet doesn't hold this day back.
+    let existing = match ch.fetch_day(&m.member, date) {
+        Ok(s) => s,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(_) => return Published::Queued { team_name, reason: "your team file for the day isn't readable yet".into() },
     };
     let mut summary = TeamDaySummary {
         team: m.team.clone(),
@@ -543,6 +541,25 @@ mod tests {
             assert_eq!(publish_day(&s.store, date(5), date(5), hm(18, 0), Settings::default(), &who()).code(), "published");
             std::fs::remove_file(s.shared.join("members/ana-1/days/2027-01-05.json")).unwrap();
         }
+    }
+
+    #[test]
+    fn a_teammates_unsynced_file_does_not_hold_the_day_back_but_your_own_does() {
+        let s = setup("unsynced");
+        s.store.save_day(date(5), &worked_day()).unwrap();
+        publish_day(&s.store, date(5), date(5), hm(12, 0), Settings::default(), &who());
+        // Ben's file for the same date is half-synced.
+        let ben = s.shared.join("members/ben-1/days");
+        std::fs::create_dir_all(&ben).unwrap();
+        std::fs::write(ben.join("2027-01-05.json"), b"{\"team\": \"team-a\", \"memb").unwrap();
+        let p = publish_day(&s.store, date(5), date(5), hm(15, 0), Settings::default(), &who());
+        assert_eq!(p, Published::Published { team_name: "Team A".into(), revision: 2 });
+        assert!(queued(&s.store).is_empty());
+        // Ana's own file unreadable: the day waits in the outbox.
+        std::fs::write(s.shared.join("members/ana-1/days/2027-01-05.json"), b"{bad").unwrap();
+        let p = publish_day(&s.store, date(5), date(5), hm(16, 0), Settings::default(), &who());
+        assert_eq!(p.code(), "queued");
+        assert_eq!(queued(&s.store), [date(5)]);
     }
 
     #[test]

@@ -220,6 +220,10 @@ pub trait TeamChannel {
     fn withdraw(&self, member: &MemberId, date: NaiveDate) -> io::Result<bool>;
     /// Every readable summary dated `from..=to`, oldest first.
     fn fetch(&self, from: NaiveDate, to: NaiveDate) -> io::Result<Fetched>;
+    /// One member's summary for one date, reading only that file (T-14).
+    /// `Ok(None)` when there isn't one; an error when it's there but can't be
+    /// read yet (for example still syncing).
+    fn fetch_day(&self, member: &MemberId, date: NaiveDate) -> io::Result<Option<TeamDaySummary>>;
     /// Each member's latest published date, from what is there without
     /// reading any day (T-11). Members with nothing published are left out.
     fn last_published(&self) -> io::Result<BTreeMap<MemberId, NaiveDate>>;
@@ -358,6 +362,11 @@ impl TeamChannel for FolderChannel {
         out.summaries.sort_by(|a, b| (a.date, &a.member).cmp(&(b.date, &b.member)));
         out.not_ready.sort();
         Ok(out)
+    }
+
+    fn fetch_day(&self, member: &MemberId, date: NaiveDate) -> io::Result<Option<TeamDaySummary>> {
+        // A summary filed under the wrong member or date is ignored, as in `fetch`.
+        Ok(read_json::<TeamDaySummary>(&self.day_path(member, date))?.filter(|s| &s.member == member && s.date == date))
     }
 
     fn last_published(&self) -> io::Result<BTreeMap<MemberId, NaiveDate>> {
