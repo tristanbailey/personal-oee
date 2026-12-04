@@ -29,7 +29,7 @@ use crate::team::{FolderChannel, SavedInputs, TeamChannel, TeamConfig, TeamDaySu
 pub enum Published {
     /// The day doesn't belong to a team.
     NoTeam,
-    /// Nothing is saved for the day (a holiday): nothing to publish.
+    /// Nothing is saved for the day (a day off): nothing to publish.
     NoDay,
     /// The day was deleted, so its team copy was taken out too.
     Withdrawn { team_name: String },

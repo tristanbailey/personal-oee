@@ -14,7 +14,7 @@ use crate::Context;
 pub enum DataCommand {
     /// Fill the data folder with a known dataset around --date's week.
     Seed {
-        /// empty | week4 | example-week | holiday-week | zero-work-day | over-capacity | uncategorised-day | streak-3
+        /// empty | week4 | example-week | day-off-week | zero-work-day | over-capacity | uncategorised-day | streak-3
         #[arg(long, value_name = "NAME")]
         scenario: String,
     },

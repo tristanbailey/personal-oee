@@ -54,7 +54,7 @@ pub fn resolve(
 
 /// One entry per date from `from` to `to`. A date with a record is exported
 /// (today only up to `now`, counting a stop still running). A weekday with no
-/// record is a holiday row. Weekends without a record and dates after today
+/// record is a day-off row. Weekends without a record and dates after today
 /// are left out, as on the Week tab.
 pub fn build_days(
     from: NaiveDate,
@@ -169,7 +169,7 @@ mod tests {
     }
 
     #[test]
-    fn weekdays_without_a_record_are_holidays_and_weekends_are_skipped() {
+    fn weekdays_without_a_record_are_days_off_and_weekends_are_skipped() {
         // Mon 26 Oct to Sun 1 Nov; a record on Mon and on Sat.
         let saved = vec![(d(26), rec()), (d(31), rec())];
         let days = build_days(d(26), d(26) + Duration::days(6), &saved, NaiveDate::from_ymd_opt(2026, 11, 1).unwrap(), hm(12, 0));

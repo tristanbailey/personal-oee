@@ -17,13 +17,13 @@ pub fn title(monday: NaiveDate) -> String {
     format!("{} – {}", monday.format("%-d %b"), sunday.format("%-d %b"))
 }
 
-/// FR-051, FR-052: how many days are pooled. Holidays (nothing logged) are
+/// FR-051, FR-052: how many days are pooled. Days off (nothing logged) are
 /// left out.
 pub fn subline(working_days: usize) -> String {
     match working_days {
         0 => "No working days this week".into(),
-        1 => "Pooled from 1 working day, holidays left out".into(),
-        n => format!("Pooled from {n} working days, holidays left out"),
+        1 => "Pooled from 1 working day, days off left out".into(),
+        n => format!("Pooled from {n} working days, days off left out"),
     }
 }
 
@@ -33,7 +33,7 @@ pub enum Pill {
     Worked,
     OverCapacity,
     ZeroDay,
-    Holiday,
+    DayOff,
 }
 
 impl Pill {
@@ -42,14 +42,14 @@ impl Pill {
             Pill::Worked => "Worked",
             Pill::OverCapacity => "Over capacity",
             Pill::ZeroDay => "0% day",
-            Pill::Holiday => "Holiday",
+            Pill::DayOff => "Day off",
         }
     }
 
     /// The pill for a day's result (FR-045, FR-045a, FR-048).
     pub fn of(result: &oee_core::DayResult) -> Pill {
         match result.status {
-            DayStatus::Holiday => Pill::Holiday,
+            DayStatus::DayOff => Pill::DayOff,
             DayStatus::ZeroWork => Pill::ZeroDay,
             DayStatus::Worked if result.metrics.over_capacity => Pill::OverCapacity,
             DayStatus::Worked => Pill::Worked,
@@ -75,7 +75,7 @@ impl Pill {
             Pill::Worked => (p.work_soft, p.work),
             Pill::OverCapacity => (p.plan_soft, p.plan),
             Pill::ZeroDay => (p.down_soft, p.down),
-            Pill::Holiday => (p.surface, p.muted),
+            Pill::DayOff => (p.surface, p.muted),
         }
     }
 }
@@ -425,7 +425,7 @@ mod tests {
     }
 
     #[test]
-    fn a_week_of_holidays_is_all_zeros() {
+    fn a_week_of_days_off_is_all_zeros() {
         let days = vec![(d(10, 26), None), (d(10, 27), None)];
         let r = report(&days, d(10, 26), hm(12, 0), &Settings::default());
         assert_eq!(r.days_counted, 0);
@@ -471,7 +471,7 @@ mod tests {
         let none = [None, None, None, None, None, None, None];
         let v = build(&week(none));
         assert_eq!(v.rows.len(), 5);
-        assert!(v.rows.iter().all(|r| r.pill == Some(Pill::Holiday)));
+        assert!(v.rows.iter().all(|r| r.pill == Some(Pill::DayOff)));
         assert_eq!(v.rows[0].label, "Mon 26");
 
         let v = build(&week([None, None, None, None, None, Some(full_day()), None]));
@@ -494,7 +494,7 @@ mod tests {
         ]));
         assert_eq!(v.rows[0].pill, Some(Pill::OverCapacity));
         assert_eq!(v.rows[1].pill, Some(Pill::ZeroDay));
-        assert_eq!(v.rows[2].pill, Some(Pill::Holiday));
+        assert_eq!(v.rows[2].pill, Some(Pill::DayOff));
         assert_eq!(v.rows[0].points, "26/20");
         assert_eq!(v.rows[1].points, "0/20");
         assert_eq!(v.rows[2].points, "–");
@@ -600,8 +600,8 @@ mod tests {
     #[test]
     fn the_subline_counts_working_days() {
         assert_eq!(subline(0), "No working days this week");
-        assert_eq!(subline(1), "Pooled from 1 working day, holidays left out");
-        assert_eq!(subline(4), "Pooled from 4 working days, holidays left out");
+        assert_eq!(subline(1), "Pooled from 1 working day, days off left out");
+        assert_eq!(subline(4), "Pooled from 4 working days, days off left out");
     }
 
     #[test]

@@ -12,7 +12,7 @@ fn day(date: &str, record: DayRecord) -> ExportDay {
     }
 }
 
-fn holiday(date: &str) -> ExportDay {
+fn day_off(date: &str) -> ExportDay {
     ExportDay {
         date: date.into(),
         record: None,
@@ -72,9 +72,9 @@ fn percentages_are_plain_numbers_between_0_and_1() {
 
 #[test]
 fn a_holiday_is_a_zero_row() {
-    let csv = days_csv(&[holiday("2026-10-27")], &Settings::default());
+    let csv = days_csv(&[day_off("2026-10-27")], &Settings::default());
     let c = cells(lines(&csv)[1]).into_iter().map(String::from).collect::<Vec<_>>();
-    assert_eq!(&c[0..2], ["2026-10-27", "holiday"]);
+    assert_eq!(&c[0..2], ["2026-10-27", "day_off"]);
     assert_eq!(&c[2..4], ["", ""]);
     assert!(c[4..14].iter().all(|v| v == "0" || v == "0.0000"), "{c:?}");
     assert_eq!(c[14], "false");
@@ -118,7 +118,7 @@ fn a_day_in_progress_is_scored_only_up_to_now() {
 
 #[test]
 fn blocks_has_one_row_per_block() {
-    let csv = blocks_csv(&[day("2026-10-26", clean()), holiday("2026-10-27")], &Settings::default());
+    let csv = blocks_csv(&[day("2026-10-26", clean()), day_off("2026-10-27")], &Settings::default());
     let rows = lines(&csv);
     assert_eq!(rows[0], "date,block_start,block_end,type,category,rework,note,uncategorised");
     assert_eq!(rows.len(), 1 + 26);
@@ -220,7 +220,7 @@ fn totals_for_a_normal_day_match_the_spreadsheet_example() {
 
 #[test]
 fn totals_for_a_holiday_are_a_row_of_zeros() {
-    assert_eq!(totals_row(holiday("2026-10-27")), "Oct 27,44,0,0,0,0,0,0,0,0,0,0,0");
+    assert_eq!(totals_row(day_off("2026-10-27")), "Oct 27,44,0,0,0,0,0,0,0,0,0,0,0");
 }
 
 #[test]

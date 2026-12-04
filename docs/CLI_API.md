@@ -181,18 +181,20 @@ A team lives in a shared folder; which team each of your dates belongs to is kep
 
 | Command | Does | Backed by |
 |---|---|---|
-| `office-oee report day [--date]` | Availability, Efficiency, Quality, OEE, status (normal / holiday / zero-work), over-capacity flag, target, inputs. | `day_result`, `Metrics` |
+| `office-oee report day [--date]` | Availability, Efficiency, Quality, OEE, status (`worked` / `day-off` / `zero-work`; `day-off` was `holiday` before 1.1.16, see below), over-capacity flag, target, inputs. | `day_result`, `Metrics` |
 | `office-oee report week [--week-of D]` | The Week tab: per-day rows, pooled week metrics, loss minutes per category, over-capacity days, goal status and streak. | `week_report`, `goal_status`, shared builders (G7) |
 | `office-oee report trends [--weeks 4\|12\|26]` | One pooled point per working week. | `weekly_series` (D-55) |
 | `office-oee report goal [--week-of D]` | Status (on track / behind / met / not met) and streak. | `goal_status`, `goal_streak` (D-56) |
 | `office-oee report losses [--from --to]` | Minutes and blocks lost per category. | `LossMinutes` |
 | `office-oee export csv --from D --to D --out <dir>` | Writes the days and blocks CSVs exactly as the Export panel does, plus the spreadsheet totals CSV (`oee-totals-<from>-<to>.csv`); `--stdout days\|blocks\|totals` prints one instead. | `days_csv`, `blocks_csv`, `totals_csv`, `build_days` (D-51, D-52, D-60) |
 
+**Renamed in 1.1.16 (T-20): `holiday` is now `day-off`.** A day with nothing logged is a "day off" (GLOSSARY.md), whatever the reason. A day's `status` (for example in `report day` and `report week`; JSON, and so `--text`) is `day-off` where it was `holiday`. The `status` column of the days CSV (`export csv`, and the app's Export panel) is `day_off` where it was `holiday`, in the style of `zero_work`. Nothing else in the output changed: a day off still has `inputs: null` and zeros. The seed scenario is now `day-off-week`; `holiday-week` still works as an old name. A script that matches on `holiday` needs to match `day-off` (JSON) or `day_off` (CSV).
+
 ### 5.5 Testing and seeding (the part built for agents)
 
 | Command | Does |
 |---|---|
-| `office-oee data seed --scenario <name>` | Fill the data dir with a known dataset. Proposed scenarios: `appendix-a` (PRD Week 4, expected 58.4%), `empty`, `holiday-week`, `zero-work-day`, `over-capacity`, `uncategorised-day`, `streak-3`. |
+| `office-oee data seed --scenario <name>` | Fill the data dir with a known dataset. Proposed scenarios: `appendix-a` (PRD Week 4, expected 58.4%), `empty`, `day-off-week` (old name `holiday-week` still works), `zero-work-day`, `over-capacity`, `uncategorised-day`, `streak-3`. |
 | `office-oee data reset --yes` | Delete everything in the data dir. On the real folder it needs `--real` and `--yes`. |
 | `office-oee sim run <scenario.json>` | Run a scripted day in one call (see 5.6) and print the final state plus a step log. |
 | `office-oee check` | Read every file in the data dir, report unreadable files, and recompute each day to confirm the invariants below. |

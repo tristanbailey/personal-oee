@@ -94,7 +94,7 @@ The tests in `oee-core/tests/appendix_a.rs` check the engine against the Week 4 
 oee-core/     pure logic, no I/O
   src/rules.rs      defaults, lost-block counting, daily target
   src/category.rs   the five lost-time categories, loss minutes
-  src/metrics.rs    daily Availability, Efficiency, Quality, OEE; holiday and zero-work days
+  src/metrics.rs    daily Availability, Efficiency, Quality, OEE; day-off and zero-work days
   src/week.rs       pooled weekly report, over-capacity list
   src/goal.rs       weekly OEE goal and streak
   src/trends.rs     weekly series for the Trends tab

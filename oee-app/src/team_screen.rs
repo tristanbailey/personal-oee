@@ -81,9 +81,9 @@ fn line(name: String, former: bool, t: &TeamTotals) -> MemberLine {
 fn subline(t: &TeamTotals) -> String {
     match (t.member_days, t.members) {
         (0, _) => "No team days this week".into(),
-        (1, _) => "Pooled from 1 member-day, holidays left out".into(),
-        (d, 1) => format!("Pooled from {d} days of 1 member, holidays left out"),
-        (d, m) => format!("Pooled from {d} member-days of {m} members, holidays left out"),
+        (1, _) => "Pooled from 1 member-day, days off left out".into(),
+        (d, 1) => format!("Pooled from {d} days of 1 member, days off left out"),
+        (d, m) => format!("Pooled from {d} member-days of {m} members, days off left out"),
     }
 }
 
@@ -641,7 +641,7 @@ mod tests {
         assert_eq!(v.team_row.points, "48/60");
         assert_eq!(v.members.len(), 2);
         assert_eq!((v.members[1].name.as_str(), v.members[1].former), ("Ben", true));
-        assert_eq!(v.subline, "Pooled from 3 member-days of 2 members, holidays left out");
+        assert_eq!(v.subline, "Pooled from 3 member-days of 2 members, days off left out");
         assert_eq!(v.setting, "20-minute blocks · target 20 of 26 possible · edit window 14 days");
         assert_eq!(v.pending.as_deref(), Some("From 8 Jan: 40-minute blocks, target 20 of 13 possible ⚠ can't be reached in a normal day"));
         assert_eq!(v.today.as_deref().map(|t| t.starts_with("Today so far: OEE")), Some(true));

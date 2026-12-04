@@ -6,7 +6,7 @@
 |---|---|
 | Mon 2 Nov | Wait, Change Over and Management stops with notes; one Rework block |
 | Tue 3 Nov | Break and meeting from the calendar; System Down for two blocks (VPN); two Rework blocks |
-| Wed 4 Nov | Holiday: no record |
+| Wed 4 Nov | Day off: no record |
 | Thu 5 Nov | Day extended to 19:00 (higher target); over capacity |
 | Fri 6 Nov | Day ended at 15:00 (lower target); over capacity |
 

@@ -45,3 +45,19 @@
     message every minute.
   - Tests: 2 new in publish_worker.rs. All workspace tests pass.
   Next: T-20 (glossary: "Day off" for "Holiday").
+
+2026-12-04  T-20 done (1.1.16, tag v1.1.16)
+  "Day off" replaces "Holiday" for a day with nothing logged.
+  - App: the status pill says "Day off", an empty past day says "It counts as a day
+    off", and the Week and Team tabs say "days off left out".
+  - PRD: FR-045 is now the day-off rule (any reason: weekend, holiday, sick leave);
+    FR-045a, FR-051 to FR-053, the data model and the decisions follow, and there is
+    a changelog line. Old changelog entries and finished backlog items are unchanged.
+  - Contract values renamed, not kept, because --text prints the JSON as it is:
+    status `day-off` (was `holiday`), days CSV `day_off`, scenario `day-off-week`
+    (`holiday-week` still accepted). Note in CLI_API.md 5.4.
+  - Code: DayStatus::Holiday and Pill::Holiday are now DayOff; comments updated.
+  - Not changed: web/index.html (the browser prototype) still says Holiday.
+  - Checked: `report week --text` on a copy of examples/week shows
+    `status: day-off`. All workspace tests pass.
+  Next: T-21 ("Lost time" for unplanned time lost).

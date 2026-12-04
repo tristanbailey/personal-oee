@@ -63,7 +63,7 @@ fn an_unfinished_current_week_under_the_goal_does_not_break_the_streak() {
 
 #[test]
 fn weeks_with_nothing_logged_neither_count_nor_break_the_streak() {
-    // Weeks 2 and 3 were all holidays, so only 1 and 4 are in the series.
+    // Weeks 2 and 3 were all days off, so only 1 and 4 are in the series.
     let w = [week(1, 0.9), week(4, 0.9)];
     assert_eq!(goal_streak(&w, 85, 5), 2);
 }

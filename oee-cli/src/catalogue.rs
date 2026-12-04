@@ -215,7 +215,7 @@ pub const COMMANDS: &[Command] = &[
         name: "data seed",
         summary: "Replace the data folder with a known dataset (needs --yes if it holds data)",
         writes: true,
-        args: &[("--scenario <NAME>", "empty, week4, example-week, holiday-week, zero-work-day, over-capacity, uncategorised-day or streak-3")],
+        args: &[("--scenario <NAME>", "empty, week4, example-week, day-off-week, zero-work-day, over-capacity, uncategorised-day or streak-3")],
     },
     Command {
         name: "data reset",
@@ -231,7 +231,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         name: "report day",
-        summary: "Availability, Efficiency, Quality, OEE for one day; no record is a holiday",
+        summary: "Availability, Efficiency, Quality, OEE for one day; no record is a day off",
         writes: false,
         args: &[],
     },
@@ -438,7 +438,7 @@ pub fn schema_for(name: &str) -> Option<Value> {
         "report day" => object(&[
             ("date", string()),
             ("metrics", json!({ "type": "object", "description": "availability, efficiency, quality, oee, over_capacity, status, display" })),
-            ("inputs", json!({ "type": ["object", "null"], "description": "null for a holiday" })),
+            ("inputs", json!({ "type": ["object", "null"], "description": "null for a day off" })),
         ]),
         "report week" => object(&[
             ("week_of", string()),

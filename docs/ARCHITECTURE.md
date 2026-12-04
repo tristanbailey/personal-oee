@@ -47,7 +47,7 @@ Almost all day and calendar files go through `Store` in `oee-store/src/store.rs`
 
 | File | Holds | App reads it | App writes it |
 |---|---|---|---|
-| `days/YYYY-MM-DD.json` | One working day. No file means a holiday | Today at launch and at midnight; others when you view them | When that day changes |
+| `days/YYYY-MM-DD.json` | One working day. No file means a day off | Today at launch and at midnight; others when you view them | When that day changes |
 | `calendar.json` | Weekly breaks and meetings | **At launch only** | When you edit the calendar |
 | `settings.json` | Day hours, target, cycle time, shortcut, goal | **At launch only** | When you press Save in Settings |
 | `ui.json` | The last screen open | At launch | When you change screen |
@@ -196,7 +196,7 @@ The lock also doesn't stop a second copy of the app from opening on the same fol
 These come from reading the code. None has been reproduced in the running app.
 
 1. **Unreadable settings can be overwritten.** The app falls back to the defaults, and pressing Save in Settings replaces the file. (Day files are protected: see "How the app talks to the store".)
-2. **Reports skip unreadable days without saying so.** `load_week` and `load_all` leave them out, so a damaged day looks like a holiday or is missing from totals. `office-oee check` finds them.
+2. **Reports skip unreadable days without saying so.** `load_week` and `load_all` leave them out, so a damaged day looks like a day off or is missing from totals. `office-oee check` finds them.
 3. **Loading, saving and screen drawing are mixed in `App::update`.** The load and save helpers have tests, but the order they run in each frame is harder to test.
 4. **Reading grows with history.** Trends, streaks and "all days" exports read every day file, and the Week screen repeats this every 5 seconds. This is fine for a few years of small files, but nothing limits it.
 

@@ -19,7 +19,7 @@ use crate::Context;
 
 #[derive(Subcommand, Debug)]
 pub enum ReportCommand {
-    /// One day's Availability, Efficiency, Quality and OEE. A date with no record is a holiday.
+    /// One day's Availability, Efficiency, Quality and OEE. A date with no record is a day off.
     Day,
     /// The Week tab: per-day rows, pooled week, losses, over-capacity days, goal.
     Week {
@@ -251,7 +251,7 @@ fn losses(ctx: &Context, o: &Open, from: Option<&str>, to: Option<&str>) -> Resu
             continue;
         }
         let inputs = day_inputs(&record, date == today, now, core);
-        if day_result(Some(&inputs)).status == DayStatus::Holiday {
+        if day_result(Some(&inputs)).status == DayStatus::DayOff {
             continue;
         }
         for (i, c) in LostCategory::ALL.iter().enumerate() {
@@ -317,7 +317,7 @@ pub fn export(ctx: &Context, cmd: &ExportCommand) -> Result<Reply, CliError> {
         "from": first.to_string(),
         "to": last.to_string(),
         "days": rows.len(),
-        "weekdays_note": "weekdays with no record are holiday rows; weekends only if they have a record",
+        "weekdays_note": "weekdays with no record are day-off rows; weekends only if they have a record",
         "files": Value::Null,
         "csv": Value::Null,
     });

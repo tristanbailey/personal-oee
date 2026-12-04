@@ -113,8 +113,8 @@ _All lost time is a time loss (FR-023), so every category reduces Availability t
   - _Planned Downtime minutes_ = breaks and meetings (FR-032).
   - _Downtime minutes_ = lost blocks × 20, with each Change Over block counting as 10 (FR-015).
   - _Example:_ 520-minute day, 60 min planned, 2 lost blocks (40 min) → (520 − 60 − 40) / (520 − 60) = 420 / 460 = **91.3%**
-- **FR-045** — **Holiday rule:** a day with **nothing logged at all** (the timer never started) counts as a **holiday**. All values show **0**, the maths is **skipped**, and the day is excluded from weekly figures (FR-052).
-- **FR-045a** — **Zero-work day:** a day with time logged but **0 Work points**, such as a full day of System Down, is a **0% working day**, not a holiday. **All values** (Availability, Efficiency, Quality, OEE) show **0**. The day **counts** in weekly figures: its minutes and target are added to the week's totals.
+- **FR-045** — **Day-off rule:** a day with **nothing logged at all** (the timer never started) counts as a **day off**, whatever the reason: a weekend, a holiday, sick leave. All values show **0**, the maths is **skipped**, and the day is excluded from weekly figures (FR-052).
+- **FR-045a** — **Zero-work day:** a day with time logged but **0 Work points**, such as a full day of System Down, is a **0% working day**, not a day off. **All values** (Availability, Efficiency, Quality, OEE) show **0**. The day **counts** in weekly figures: its minutes and target are added to the week's totals.
 - **FR-046** — **Efficiency** (the Performance factor) uses a daily constant: **target Work points per day**, with a default of **20**.
 - **FR-046a** — **Target and cycle time go together.** The target is a number of Work points, and a point is one block, so a change of cycle time usually needs a new target. Next to the target, Settings shows the **most points possible in a normal day**: the whole blocks between the default start and finish (26 at 20 minutes, 13 at 40). A target above that gets a **warning that it can't be reached in a normal day**, but it is **still saved**: the person (or, for a team, the team) decides. Changing the cycle time does not change the target by itself.
 - **FR-047** — On a day with extra time, from an **early start or a late finish**, the target **rises by 1 point per extra 20 minutes**. For example, starting at 08:40 and finishing at 18:20 (+60 min) gives a target of 23.
@@ -142,12 +142,12 @@ _All lost time is a time loss (FR-023), so every category reduces Availability t
 - **FR-041** — **Weekly trends** report: OEE and its factors over time.
 - **FR-042** — **Loss breakdown** report: lost time by category, plus Rework counts.
 - **FR-043** — **Over-capacity** report: lists every flagged day (FR-048) so it can be reviewed and corrected, for example by recategorising blocks.
-- **FR-051** — **Weekly figures are pooled, not averaged.** Minutes and points from all non-holiday days are added together, then the formulas are applied once:
+- **FR-051** — **Weekly figures are pooled, not averaged.** Minutes and points from every day except days off are added together, then the formulas are applied once:
   - Weekly Availability uses the summed Day, Planned Downtime and Downtime minutes.
   - Weekly Efficiency = summed Work points ÷ summed daily targets.
   - Weekly Quality uses the summed Work and Rework points.
-- **FR-052** — **Holidays are excluded** from weekly figures, so the week simply has one day fewer.
-- **FR-053** — If **every day** in the week is a holiday, all weekly values are **0**.
+- **FR-052** — **Days off are excluded** from weekly figures, so the week simply has one day fewer.
+- **FR-053** — If **every day** in the week is a day off, all weekly values are **0**.
 - **FR-054** — **Weekly OEE goal.** The user sets a weekly OEE goal in Settings (default **85%**) or turns it off. The week's pooled OEE (FR-051) is compared with it at the one decimal shown, so 79.96% reads as 80.0% and meets an 80% goal.
   - **Met** — pooled OEE is at or above the goal.
   - **On track** — not met yet, the week is still in progress (it contains today), and pooled OEE is within 5 percentage points of the goal.
@@ -167,7 +167,7 @@ _Speed, privacy, offline use, platforms._
 ## 7. Data Model (draft)
 _Entities and key fields._
 
-- **Day** — date, start time, finish time (default 09:00–17:40), early-start / extension minutes, total available time, target Work points (default 20), holiday flag, over-capacity flag
+- **Day** — date, start time, finish time (default 09:00–17:40), early-start / extension minutes, total available time, target Work points (default 20), day-off flag, over-capacity flag
 - **Block** — day, start time, length (20 min), category, Work points, Rework (yes/no, Work blocks only), notes, auto-tagged flag
 - **Category** — fixed list. Work · Lost time (System Down, Change Over, Idle, Management, Wait) · Planned Downtime (break, meeting)
 - **Downtime Event** — start, stop, duration → resulting lost blocks (FR-017)
@@ -195,10 +195,10 @@ _Entities and key fields._
 - Q32: Test data uses a 520-min day; "down time" is Planned Downtime; Change Over already halved (Appendix A).
 - Q8: Lost-time categories defined; all reduce Availability (FR-009).
 - Q25: Change Over counts as 10 minutes of downtime (FR-015).
-- Q31: A day with time logged but 0 Work points is a 0% working day. Only a day with nothing logged is a holiday (FR-045, FR-045a).
+- Q31: A day with time logged but 0 Work points is a 0% working day. Only a day with nothing logged is a day off (FR-045, FR-045a).
 - Q20: Performance = Efficiency against a daily target of Work points (FR-046).
 - Q21: The downtime shortcut is global (FR-011a, NFR-002).
-- Q24: Holidays are excluded; weekly figures are pooled from summed minutes and points (FR-051 to FR-053).
+- Q24: Days off are excluded; weekly figures are pooled from summed minutes and points (FR-051 to FR-053).
 - Q28: Early start and late finish both raise the target (FR-047).
 - Q29: Over 100% sets an over-capacity flag with its own review report (FR-048, FR-043).
 - Q1: Blocks are fixed at 20 minutes (FR-002).
@@ -281,3 +281,4 @@ _Weekly totals: 2,600 day min, 550 planned, 400 downtime, 74 points against a ta
 - 2026-12-03 — Target set together with the cycle time; Settings shows the most points possible and warns, without refusing, when the target is above it (FR-046a)
 - 2026-12-03 — Versioning rule: only changes to code raise the patch version; docs-only changes don't (NFR-003)
 - 2026-12-03 — Versioning rule: each commit that raises the version is tagged `v<version>`, for example `v1.1.9` (NFR-003)
+- 2026-12-04 — "Day off" replaces "holiday" for a day with nothing logged, whatever the reason (FR-045, FR-051 to FR-053; GLOSSARY.md). The rule itself is unchanged

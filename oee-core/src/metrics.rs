@@ -101,7 +101,7 @@ impl Metrics {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DayStatus {
     /// FR-045: nothing logged. Shows 0 and is left out of the week.
-    Holiday,
+    DayOff,
     /// FR-045a: time logged but 0 Work points. Shows 0 and counts in the week.
     ZeroWork,
     /// A normal day.
@@ -118,7 +118,7 @@ pub struct DayResult {
 pub fn day_result(inputs: Option<&DayInputs>) -> DayResult {
     match inputs {
         None => DayResult {
-            status: DayStatus::Holiday,
+            status: DayStatus::DayOff,
             metrics: Metrics::ZERO,
         },
         Some(i) if i.work_points == 0 => DayResult {
