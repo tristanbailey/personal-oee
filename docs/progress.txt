@@ -1,0 +1,18 @@
+2026-12-04  T-17 done (1.1.13, commit 047875f, tag v1.1.13)
+  A join, move, leave or cancel that fails partway now puts every file back.
+  - oee-store/src/moves.rs: a Journal notes each file before a step changes it
+    (teams.json, settings.json, member.json in either team folder). If a step
+    fails, the files already changed are put back newest first. A file that
+    wasn't there is removed, along with its member folder and an empty members/.
+    The step that failed is skipped, because writes are temp-then-rename.
+  - New step order. Join: new team's member.json, then teams.json, then mark the
+    old team as left, then settings.json. Leave: teams.json, then mark left.
+    Cancel: remove the new member.json, reopen the old team, teams.json, settings.
+  - If a file can't be put back: MoveFailure::NotPutBack lists each file left
+    changed. The CLI reports it as `team_change_incomplete` (documented in CLI_API.md).
+  - FolderChannel::member_file(member) is now public.
+  - Tests: 4 in moves.rs. Read-only folders and an unwritable settings.json
+    force the failures. All workspace tests pass.
+  - Not committed: your own edits to GLOSSARY.md and docs/TEAM_PLAN.md (T-20 to T-26).
+    Only the T-17 line of TEAM_PLAN.md went into the commit.
+  Next: T-18 (publishing off the window's thread).

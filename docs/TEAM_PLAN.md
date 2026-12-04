@@ -177,11 +177,18 @@ Fixes from the review of develop against master (2026-12-03):
 - [ ] T-18 Publishing runs off the window's thread. Now every save (each press of the downtime shortcut) and the once-a-minute timer read and write the shared folder on the window's thread, so a slow folder freezes the window. T-11 moved only the Team tab. Done when: saving and the minute timer hand publishing to a background worker (one at a time, so the outbox isn't written twice at once) and the window never waits on the team folder.
 - [ ] T-19 A team message comes back after publishing has worked again. Now `last_team_message` is never cleared, so "Couldn't reach Team A's folder…" shown in the morning is never shown again that run, even when the folder drops out again in the afternoon. Done when: a `Published` or `Unchanged` result clears it, and the same problem later is reported again.
 
+Glossary follow-ups (2026-12-04): bring the docs and the app in line with the words chosen in `GLOSSARY.md`.
+
+- [ ] T-20 "Day off" replaces "Holiday" for a day with nothing logged (a weekend, a holiday, sick leave). Now the PRD's holiday rule (FR-045, FR-052, FR-053), the app's status pill and messages, and the CLI's text output say Holiday. The CLI's JSON status value `holiday` and the `holiday-week` seed scenario are a contract (C-xx): keep them, or rename with a note in `CLI_API.md`. Done when: no text a person reads in the app or the CLI's `--text` output says Holiday for a day with nothing logged, the PRD uses "day off", and `CLI_API.md` says what happened to the JSON value.
+- [ ] T-21 "Lost time" for unplanned time lost; "downtime" only in "Planned downtime". Now the PRD says "downtime blocks", "uncategorised downtime" and "start downtime", and the app and CLI use "downtime" for the shortcut and its messages. Done when: the PRD and the text people read in the app and CLI say lost time (or "a stop" for the running shortcut), and the Availability formula's "Downtime minutes" is renamed "Lost minutes" or kept with a note. No change to how anything is scored.
+- [ ] T-22 Team words: "move", "waiting move" and "team day summary". Now the Team tab's button says "Change team…", messages say "team copy" (for example "its copy of 2027-01-05 is locked"), and the code and docs say "pending move". Done when: the button reads "Move team…" (or "Join a team…" when in no team), messages say "summary" not "team copy", and the plan, CLI_API and code comments say "waiting move". The `cancel-move` command and JSON field names stay.
+- [ ] T-23 "Moving to another team" in this plan matches T-Q12. Now it says a past day's team copy "is frozen when the move takes effect, even if the old team's edit window is still open", which T-15 changed. Done when: the section says days up to the last day of a membership are republished to the old team when edited, until its edit window locks them, and days after it go to no team or the new one. Docs only (no version bump).
+
 ### Phase 2: server and multi-team dashboard (D)
 
-- [ ] T-20 `oee-server` with per-team tenants, member and read tokens, `HttpChannel` back end.
-- [ ] T-21 Move a team from a folder to the server.
-- [ ] T-22 Multi-team dashboard: N team panels, each computed separately, no combined figures.
+- [ ] T-24 `oee-server` with per-team tenants, member and read tokens, `HttpChannel` back end.
+- [ ] T-25 Move a team from a folder to the server.
+- [ ] T-26 Multi-team dashboard: N team panels, each computed separately, no combined figures.
 
 ## Open questions
 
