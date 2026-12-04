@@ -83,6 +83,31 @@ fn create_then_join_shares_one_team_and_join_adopts_its_cycle_time_and_target() 
 }
 
 #[test]
+fn leaving_or_joining_with_a_move_waiting_is_refused() {
+    let s = Sandbox::new("leave-pending");
+    let (a, b, c) = (s.shared("team-a"), s.shared("team-b"), s.shared("team-c"));
+    s.ok("ana", MON, &["team", "create", "--folder", &a, "--name", "Team A", "--as", "Ana"]);
+    s.ok("ben", MON, &["team", "create", "--folder", &b, "--name", "Team B", "--as", "Ben"]);
+    s.ok("cai", MON, &["team", "create", "--folder", &c, "--name", "Team C", "--as", "Cai"]);
+    s.ok("ana", "2027-01-04T09:00", &["day", "start"]);
+    s.ok("ana", "2027-01-04T15:00", &["team", "join", "--folder", &b, "--as", "Ana"]);
+    let teams_before = std::fs::read_to_string(s.root.join("ana/teams.json")).unwrap();
+
+    let v = s.err("ana", "2027-01-04T15:10", &["team", "leave"], 4, "move_pending");
+    assert!(v["error"]["message"].as_str().unwrap().contains("Team B"));
+    s.err("ana", "2027-01-04T15:10", &["team", "join", "--folder", &c, "--as", "Ana"], 4, "move_pending");
+    assert_eq!(std::fs::read_to_string(s.root.join("ana/teams.json")).unwrap(), teams_before);
+    // Team B's folder doesn't show Ana as having left.
+    let st = s.ok("ben", "2027-01-04T15:10", &["team", "status"]);
+    assert!(st["result"]["members"].as_array().unwrap().iter().all(|m| m["left"].is_null()), "{}", st["result"]["members"]);
+
+    // Cancel the move, then leave Team A.
+    s.ok("ana", "2027-01-04T15:20", &["team", "cancel-move"]);
+    let v = s.ok("ana", "2027-01-04T15:30", &["team", "leave"]);
+    assert_eq!((v["result"]["team_name"].as_str(), v["result"]["last_day"].as_str()), (Some("Team A"), Some("2027-01-04")));
+}
+
+#[test]
 fn joining_after_starting_the_day_counts_from_tomorrow() {
     let s = Sandbox::new("started");
     let a = s.shared("team-a");

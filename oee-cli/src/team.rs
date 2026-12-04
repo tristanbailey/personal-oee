@@ -115,6 +115,9 @@ fn team_err(what: &str, e: impl std::fmt::Display) -> CliError {
 fn move_err(e: MoveFailure) -> CliError {
     match e {
         MoveFailure::Rule(r @ MoveError::NotInATeam) => CliError::new(Exit::Rule, "not_in_a_team", r.to_string()),
+        MoveFailure::Rule(r @ MoveError::MovePending { .. }) => {
+            CliError::new(Exit::Rule, "move_pending", r.to_string()).hint("Cancel it with `team cancel-move`, then try again.")
+        }
         MoveFailure::Rule(r) => CliError::new(Exit::Rule, "cant_join", r.to_string()),
         MoveFailure::SettingsDontFit(_) => CliError::new(Exit::Rule, "team_settings_dont_fit", e.to_string())
             .hint("Change your start and finish times with `settings set`, then try again."),

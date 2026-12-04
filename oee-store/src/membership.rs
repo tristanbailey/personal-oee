@@ -126,7 +126,12 @@ impl Memberships {
     }
 
     /// Leave the current team from `from` (its last day is the day before).
-    pub fn leave(&mut self, from: NaiveDate) -> Result<Membership, MoveError> {
+    /// Refused while a move is waiting (T-16): the open membership would be
+    /// the waiting one, so cancel the move first, as for a join.
+    pub fn leave(&mut self, from: NaiveDate, today: NaiveDate) -> Result<Membership, MoveError> {
+        if let Some(p) = self.pending(today) {
+            return Err(MoveError::MovePending { team_name: p.team_name.clone(), from: p.from });
+        }
         if self.open().is_none() {
             return Err(MoveError::NotInATeam);
         }
@@ -269,7 +274,7 @@ mod tests {
         // from the 12th. Cancelling the join leaves the person in no team.
         let mut ms = Memberships::default();
         ms.join(m("a", 4), date(4)).unwrap();
-        ms.leave(date(12)).unwrap();
+        ms.leave(date(12), date(11)).unwrap();
         assert_eq!(ms.join(m("b", 12), date(11)).unwrap(), None);
         let (dropped, reopened) = ms.cancel_pending(date(11)).unwrap();
         assert_eq!(dropped.team.as_str(), "b");
@@ -283,15 +288,27 @@ mod tests {
     fn leaving_keeps_the_past_and_a_same_day_leave_before_starting_removes_it() {
         let mut ms = Memberships::default();
         ms.join(m("a", 4), date(4)).unwrap();
-        assert_eq!(ms.leave(date(9)).unwrap().to, Some(date(8)));
+        assert_eq!(ms.leave(date(9), date(8)).unwrap().to, Some(date(8)));
         assert_eq!(ms.on(date(8)).unwrap().team.as_str(), "a");
         assert_eq!(ms.on(date(9)), None);
-        assert_eq!(ms.leave(date(10)), Err(MoveError::NotInATeam));
+        assert_eq!(ms.leave(date(10), date(9)), Err(MoveError::NotInATeam));
 
         let mut ms = Memberships::default();
         ms.join(m("a", 4), date(4)).unwrap();
-        ms.leave(date(4)).unwrap();
+        ms.leave(date(4), date(4)).unwrap();
         assert!(ms.entries.is_empty());
+    }
+
+    #[test]
+    fn leaving_with_a_move_waiting_is_refused_until_the_move_is_cancelled() {
+        let mut ms = Memberships::default();
+        ms.join(m("a", 4), date(4)).unwrap();
+        ms.join(m("b", 12), date(11)).unwrap();
+        let before = ms.clone();
+        assert_eq!(ms.leave(date(12), date(11)), Err(MoveError::MovePending { team_name: "Team b".into(), from: date(12) }));
+        assert_eq!(ms, before, "nothing changed");
+        ms.cancel_pending(date(11)).unwrap();
+        assert_eq!(ms.leave(date(12), date(11)).unwrap().team.as_str(), "a");
     }
 
     #[test]

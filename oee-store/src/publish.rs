@@ -509,7 +509,7 @@ mod tests {
         s.store.save_day(date(6), &worked_day()).unwrap();
         s.store.save_day(date(7), &worked_day()).unwrap();
         let mut ms = s.store.load_memberships().unwrap();
-        ms.leave(date(7)).unwrap(); // last day the 6th
+        ms.leave(date(7), date(6)).unwrap(); // last day the 6th
         s.store.save_memberships(&ms).unwrap();
         // T-Q12: the last day is still the team's inside the edit window.
         assert_eq!(publish_day(&s.store, date(6), date(8), 0, Settings::default(), &who()).code(), "published");

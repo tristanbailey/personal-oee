@@ -187,7 +187,7 @@ pub fn apply_join(store: &Store, plan: &JoinPlan, create: Option<&TeamConfig>) -
 /// Returns the ended membership. With `save` false nothing is written.
 pub fn leave(store: &Store, today: NaiveDate, save: bool) -> Result<Membership, MoveFailure> {
     let mut ms = store.load_memberships().map_err(|e| MoveFailure::Data("Couldn't read teams.json".into(), e))?;
-    let ended = ms.leave(effective_date(today, today_started(store, today))).map_err(MoveFailure::Rule)?;
+    let ended = ms.leave(effective_date(today, today_started(store, today)), today).map_err(MoveFailure::Rule)?;
     if save {
         mark_left(&ended, ended.to.expect("ended"))?;
         store.save_memberships(&ms).map_err(|e| MoveFailure::Data("Couldn't save teams.json".into(), e))?;
