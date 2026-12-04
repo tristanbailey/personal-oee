@@ -235,6 +235,25 @@ mod tests {
     }
 
     #[test]
+    fn the_example_weeks_waterfall_adds_up_to_its_availability() {
+        // D-64: the steps fall from Available to Worked, and Worked ÷ Available
+        // is the week's pooled Availability.
+        let seed = build("example-week", d(4)).unwrap();
+        let s = Settings::default();
+        let inputs: Vec<_> = seed.days.iter().map(|(_, r)| r.inputs(&s)).collect();
+        let w = week_report(inputs.iter().map(Some));
+        let steps = oee_core::waterfall(&w.totals);
+        let (first, last) = (steps.first().unwrap(), steps.last().unwrap());
+        assert_eq!(first.minutes(), w.totals.day_minutes - w.totals.planned_minutes);
+        assert!(steps.len() >= 6, "the example week loses time in four categories: {steps:?}");
+        let lost: u32 = steps[1..steps.len() - 1].iter().map(|s| s.minutes()).sum();
+        assert_eq!(lost, w.totals.downtime_minutes());
+        assert_eq!(first.minutes() - lost, last.minutes());
+        let share = f64::from(last.minutes()) / f64::from(first.minutes());
+        assert!((share - w.metrics.availability).abs() < 1e-9);
+    }
+
+    #[test]
     fn the_day_off_week_skips_wednesday_under_either_name() {
         assert_eq!(build("holiday-week", d(4)).unwrap().days.len(), 4);
         let seed = build("day-off-week", d(4)).unwrap();

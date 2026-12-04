@@ -1,5 +1,6 @@
 //! Weekly figures and report helpers.
 
+use crate::category::LostCategory;
 use crate::metrics::{DayInputs, DayResult, Metrics};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -44,4 +45,54 @@ pub fn over_capacity_days<T>(days: &[(T, DayResult)]) -> Vec<&T> {
         .filter(|(_, r)| r.metrics.over_capacity)
         .map(|(key, _)| key)
         .collect()
+}
+
+/// What a bar in the waterfall stands for (D-64).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepKind {
+    /// Day minutes less Planned Downtime (FR-032, FR-044).
+    Available,
+    /// Minutes lost to one category, Change Over already halved (FR-015).
+    Lost(LostCategory),
+    /// Available less every lost minute.
+    Worked,
+}
+
+/// One bar of the waterfall: it spans `from` to `to` minutes. The first and
+/// last bars stand on 0; a lost step falls from the level before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Step {
+    pub kind: StepKind,
+    pub from: u32,
+    pub to: u32,
+}
+
+impl Step {
+    pub fn minutes(&self) -> u32 {
+        self.from.abs_diff(self.to)
+    }
+}
+
+/// D-64: the waterfall from available time to worked time for pooled totals.
+///
+/// Available, then one falling step per lost-time category with minutes, in
+/// the fixed order of FR-009, then Worked. Worked ÷ Available is the
+/// Availability of FR-044. No available time (a week of days off) gives no
+/// steps. Rework costs Quality, not time, so it has no step.
+pub fn waterfall(totals: &DayInputs) -> Vec<Step> {
+    let available = totals.day_minutes.saturating_sub(totals.planned_minutes);
+    if available == 0 {
+        return Vec::new();
+    }
+    let mut steps = vec![Step { kind: StepKind::Available, from: 0, to: available }];
+    let mut level = available;
+    for c in LostCategory::ALL {
+        let minutes = totals.losses.get(c).min(level);
+        if minutes > 0 {
+            steps.push(Step { kind: StepKind::Lost(c), from: level, to: level - minutes });
+            level -= minutes;
+        }
+    }
+    steps.push(Step { kind: StepKind::Worked, from: 0, to: level });
+    steps
 }

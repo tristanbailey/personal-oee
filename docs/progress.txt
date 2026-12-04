@@ -137,3 +137,11 @@
     the target, from the fields as typed (SettingsForm::reach), and warns when the
     target is above it. Save still allowed. 1 store test.
   Still open: T-24 to T-26 (server, phase 2).
+
+2026-12-04  D-64 waterfall chart built (1.1.22).
+  - oee_core::waterfall: Available, one falling step per lost-time category with
+    minutes (FR-009 order), then Worked. Worked / Available = Availability.
+  - Drawn at the foot of the Week tab with the egui painter; hover shows minutes.
+  - Checked in the running app on the example week (moved to this week in a
+    throwaway folder): the figures match the Availability tile.
+  - Tests: 4 core, 1 store (example week), 3 app. All 472 pass.

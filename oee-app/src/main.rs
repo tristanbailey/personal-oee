@@ -944,6 +944,8 @@ impl eframe::App for App {
                             trends_screen::show(ui, &mut self.trend_range, &trend, today, goal);
                             ui.add_space(10.0);
                             open_date = week_screen::show_review(ui, &review).or(open_date);
+                            ui.add_space(10.0);
+                            week_screen::show_waterfall(ui, v.waterfall.as_ref());
                         });
                     }
                 }
