@@ -390,7 +390,7 @@ impl App {
         });
     }
 
-    /// Results from the publishing thread. Says so only when the team copy
+    /// Results from the publishing thread. Says so only when the summary
     /// wasn't updated, once until publishing works again (T-19).
     fn take_published(&mut self) {
         for done in self.publishing.take() {
@@ -1431,7 +1431,7 @@ mod tests {
         app.tracker = Some(Tracker::start_day(hm(9, 0), vec![], Settings::default()));
         app.save_if_changed();
         app.finish_publishing();
-        // Its team copy left at 10:00, as if published during the day.
+        // Its summary left at 10:00, as if published during the day.
         let s = store::Store::new(&data);
         let who = oee_store::publish::Publisher::new("test");
         oee_store::publish::publish_day(&s, yesterday, yesterday, hm(10, 0), Settings::default(), &who);
@@ -1458,13 +1458,13 @@ mod tests {
         app.save_if_changed();
         app.finish_publishing();
         let file = shared.join("members/ana-1/days").join(format!("{today}.json"));
-        assert!(file.exists(), "no team copy at {}", file.display());
+        assert!(file.exists(), "no summary at {}", file.display());
         assert!(app.messages.iter().all(|m| !m.contains("Team A")), "{:?}", app.messages);
         let _ = std::fs::remove_dir_all(data.parent().unwrap());
     }
 
     #[test]
-    fn editing_a_day_older_than_the_edit_window_says_the_team_copy_is_locked() {
+    fn editing_a_day_older_than_the_edit_window_says_its_summary_is_locked() {
         let today = Local::now().date_naive();
         let old = today - chrono::Duration::days(20);
         let (data, shared) = in_a_team("publish-locked", old - chrono::Duration::days(1));
@@ -1476,7 +1476,7 @@ mod tests {
         pd.record.as_mut().unwrap().add_downtime(hm(10, 0), hm(10, 40));
         app.save_past_day_if_changed();
         app.finish_publishing();
-        assert!(app.messages.iter().any(|m| m.contains("locked")), "{:?}", app.messages);
+        assert!(app.messages.iter().any(|m| m.ends_with("saved here, but its summary is locked.")), "{:?}", app.messages);
         assert!(!shared.join("members/ana-1/days").join(format!("{old}.json")).exists());
         // Saying it once is enough.
         let count = app.messages.len();

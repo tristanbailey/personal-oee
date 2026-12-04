@@ -24,19 +24,19 @@ use crate::membership::Memberships;
 use crate::store::{read_json, write_json, Store};
 use crate::team::{FolderChannel, SavedInputs, TeamChannel, TeamConfig, TeamDaySummary, TeamSetting};
 
-/// What happened to a day's team copy.
+/// What happened to a day's team day summary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Published {
     /// The day doesn't belong to a team.
     NoTeam,
     /// Nothing is saved for the day (a day off): nothing to publish.
     NoDay,
-    /// The day was deleted, so its team copy was taken out too.
+    /// The day was deleted, so its summary was taken out of the team too.
     Withdrawn { team_name: String },
     /// The team already has these totals.
     Unchanged { team_name: String, revision: u32 },
     Published { team_name: String, revision: u32 },
-    /// Older than the team's edit window: the team copy stays as it was.
+    /// Older than the team's edit window: the team keeps the summary it has.
     Locked { team_name: String, age_days: i64, window_days: u32 },
     /// Scored with a cycle time the team doesn't use on that date.
     WrongCycle { team_name: String, day: u32, team: u32 },
@@ -54,7 +54,7 @@ impl Published {
             Published::Unchanged { team_name, .. } => format!("{team_name} already has {date} as it is."),
             Published::Published { team_name, revision } => format!("{date} published to {team_name} (revision {revision})."),
             Published::Locked { team_name, age_days, window_days } => format!(
-                "{date} is {age_days} days old, outside {team_name}'s {window_days}-day edit window: saved here, but the team copy is locked."
+                "{date} is {age_days} days old, outside {team_name}'s {window_days}-day edit window: saved here, but its summary is locked."
             ),
             Published::WrongCycle { team_name, day, team } => format!(
                 "{date} uses {day}-minute blocks but {team_name} uses {team}, so it wasn't published."
@@ -291,7 +291,7 @@ fn try_publish(store: &Store, date: NaiveDate, today: NaiveDate, now: u32, local
         return Published::NoTeam;
     }
     let Some(record) = record else {
-        // Deleted (or never saved): a team copy from before is taken back out,
+        // Deleted (or never saved): a summary from before is taken back out,
         // as a day with nothing logged is never in team figures.
         return match ch.withdraw(&m.member, date) {
             Ok(true) => Published::Withdrawn { team_name },
@@ -360,7 +360,7 @@ fn recent_days(store: &Store, ms: &Memberships, today: NaiveDate) -> Vec<NaiveDa
 }
 
 /// T-15: publish every saved day before `today` still inside its edit
-/// window, with its whole-day totals. Puts right a day whose team copy was
+/// window, with its whole-day totals. Puts right a day whose summary was
 /// left part-way (the app quit or the Mac slept before the day ended); days
 /// already up to date come back `Unchanged` and write nothing. Run when the
 /// app starts.
@@ -455,7 +455,7 @@ mod tests {
         r
     }
 
-    fn team_copy(s: &Setup, d: u32) -> Option<TeamDaySummary> {
+    fn summary_in_team(s: &Setup, d: u32) -> Option<TeamDaySummary> {
         FolderChannel::new(&s.shared).fetch(date(d), date(d)).unwrap().summaries.pop()
     }
 
@@ -465,7 +465,7 @@ mod tests {
         s.store.save_day(date(5), &worked_day()).unwrap();
         let p = publish_day(&s.store, date(5), date(6), hm(9, 0), Settings::default(), &who());
         assert_eq!(p, Published::Published { team_name: "Team A".into(), revision: 1 });
-        let first = team_copy(&s, 5).unwrap();
+        let first = summary_in_team(&s, 5).unwrap();
         assert_eq!((first.inputs.work_points, first.inputs.losses.system_down), (24, 40));
         assert_eq!(first.time_zone, "Europe/London");
 
@@ -479,7 +479,7 @@ mod tests {
         s.store.save_day(date(5), &r).unwrap();
         let p = publish_day(&s.store, date(5), date(6), hm(9, 0), Settings::default(), &who());
         assert_eq!(p, Published::Published { team_name: "Team A".into(), revision: 2 });
-        assert_eq!(team_copy(&s, 5).unwrap().inputs.work_points, 23);
+        assert_eq!(summary_in_team(&s, 5).unwrap().inputs.work_points, 23);
     }
 
     #[test]
@@ -489,7 +489,7 @@ mod tests {
         let p = publish_day(&s.store, date(5), date(20), hm(9, 0), Settings::default(), &who());
         assert_eq!(p, Published::Locked { team_name: "Team A".into(), age_days: 15, window_days: 14 });
         assert!(p.message(date(5)).contains("locked"));
-        assert_eq!(team_copy(&s, 5), None);
+        assert_eq!(summary_in_team(&s, 5), None);
         assert_eq!(publish_day(&s.store, date(5), date(19), hm(9, 0), Settings::default(), &who()).code(), "published");
     }
 
@@ -498,7 +498,7 @@ mod tests {
         let s = setup("today");
         s.store.save_day(date(5), &DayRecord::new(hm(9, 0), hm(17, 40), vec![])).unwrap();
         publish_day(&s.store, date(5), date(5), hm(10, 0), Settings::default(), &who());
-        assert_eq!(team_copy(&s, 5).unwrap().inputs.work_points, 3);
+        assert_eq!(summary_in_team(&s, 5).unwrap().inputs.work_points, 3);
     }
 
     #[test]
@@ -513,9 +513,9 @@ mod tests {
         s.store.save_memberships(&ms).unwrap();
         // T-Q12: the last day is still the team's inside the edit window.
         assert_eq!(publish_day(&s.store, date(6), date(8), 0, Settings::default(), &who()).code(), "published");
-        assert!(team_copy(&s, 6).is_some());
+        assert!(summary_in_team(&s, 6).is_some());
         assert_eq!(publish_day(&s.store, date(7), date(8), 0, Settings::default(), &who()), Published::NoTeam);
-        assert_eq!(team_copy(&s, 7), None);
+        assert_eq!(summary_in_team(&s, 7), None);
     }
 
     #[test]
@@ -526,10 +526,10 @@ mod tests {
         // The app quit at 11:00 on the 5th and the 6th was published whole.
         publish_day(&s.store, date(5), date(5), hm(11, 0), Settings::default(), &who());
         publish_day(&s.store, date(6), date(7), 0, Settings::default(), &who());
-        let part = team_copy(&s, 5).unwrap();
+        let part = summary_in_team(&s, 5).unwrap();
         let done = publish_recent(&s.store, date(7), hm(9, 0), Settings::default(), &who());
         assert_eq!(done.iter().map(|(d, p)| (*d, p.code())).collect::<Vec<_>>(), [(date(5), "published"), (date(6), "unchanged")]);
-        let whole = team_copy(&s, 5).unwrap();
+        let whole = summary_in_team(&s, 5).unwrap();
         assert!(whole.inputs.work_points > part.inputs.work_points);
         assert_eq!(whole.revision, part.revision + 1);
     }
@@ -549,10 +549,10 @@ mod tests {
         let v2 = Publisher { rules_version: 2, ..who() };
         let done = republish_for_rules(&s.store, date(26), hm(9, 0), Settings::default(), &v2);
         assert_eq!(done.iter().map(|(d, p)| (*d, p.code())).collect::<Vec<_>>(), [(date(20), "published"), (date(25), "published")]);
-        assert_eq!(team_copy(&s, 20).map(|t| (t.rules_version, t.revision)), Some((2, 2)));
-        assert_eq!(team_copy(&s, 25).map(|t| t.rules_version), Some(2));
+        assert_eq!(summary_in_team(&s, 20).map(|t| (t.rules_version, t.revision)), Some((2, 2)));
+        assert_eq!(summary_in_team(&s, 25).map(|t| t.rules_version), Some(2));
         // The 5th is 21 days back, outside the 14-day window: left alone.
-        assert_eq!(team_copy(&s, 5).map(|t| (t.rules_version, t.revision)), Some((1, 1)));
+        assert_eq!(summary_in_team(&s, 5).map(|t| (t.rules_version, t.revision)), Some((1, 1)));
         // Once is enough.
         assert!(republish_for_rules(&s.store, date(26), hm(10, 0), Settings::default(), &v2).is_empty());
         // The team report shows the mix.
@@ -567,7 +567,7 @@ mod tests {
         day.team = Some(TeamId::new("team-b").unwrap());
         s.store.save_day(date(5), &day).unwrap();
         assert_eq!(publish_day(&s.store, date(5), date(5), hm(18, 0), Settings::default(), &who()), Published::NoTeam);
-        assert_eq!(team_copy(&s, 5), None);
+        assert_eq!(summary_in_team(&s, 5), None);
         // Recorded for this team, or not recorded (saved before T-08): published.
         for team in [Some(TeamId::new("team-a").unwrap()), None] {
             day.team = team;
@@ -597,7 +597,7 @@ mod tests {
     }
 
     #[test]
-    fn deleting_a_day_takes_its_team_copy_out_inside_the_edit_window_only() {
+    fn deleting_a_day_takes_its_summary_out_inside_the_edit_window_only() {
         let s = setup("withdraw");
         s.store.save_day(date(5), &worked_day()).unwrap();
         s.store.save_day(date(6), &worked_day()).unwrap();
@@ -606,16 +606,16 @@ mod tests {
         s.store.delete_day(date(5)).unwrap();
         let p = publish_day(&s.store, date(5), date(7), hm(9, 0), Settings::default(), &who());
         assert_eq!(p, Published::Withdrawn { team_name: "Team A".into() });
-        assert_eq!(team_copy(&s, 5), None);
+        assert_eq!(summary_in_team(&s, 5), None);
         assert_eq!(publish_day(&s.store, date(5), date(7), hm(9, 0), Settings::default(), &who()), Published::NoDay);
-        // Outside the window the team copy stays.
+        // Outside the window the summary stays.
         s.store.delete_day(date(6)).unwrap();
         assert_eq!(publish_day(&s.store, date(6), date(30), hm(9, 0), Settings::default(), &who()).code(), "locked");
-        assert!(team_copy(&s, 6).is_some());
+        assert!(summary_in_team(&s, 6).is_some());
         // An unreadable day file is never treated as deleted.
         std::fs::write(s.store.root().join("days/2027-01-06.json"), b"{bad").unwrap();
         assert_eq!(publish_day(&s.store, date(6), date(7), hm(9, 0), Settings::default(), &who()), Published::NoDay);
-        assert!(team_copy(&s, 6).is_some());
+        assert!(summary_in_team(&s, 6).is_some());
     }
 
     #[test]
@@ -646,7 +646,7 @@ mod tests {
         assert_eq!(done[0].1.code(), "published");
         assert!(queued(&s.store).is_empty());
         assert!(!s.store.root().join("outbox.json").exists());
-        assert!(team_copy(&s, 5).is_some());
+        assert!(summary_in_team(&s, 5).is_some());
     }
 
     #[test]

@@ -89,3 +89,18 @@
     `Total downtime` (D-60, the owner's spreadsheet). Listed in CLI_API.md 5.1.
   - Checked the two CLI messages on a throwaway folder. All workspace tests pass.
   Next: T-22 (team words: move, waiting move, summary).
+
+2026-12-04  Font fix, outside the plan (1.1.18, tag v1.1.18)
+  egui's built-in fonts have no ✕ ✓ ← →, so they drew as empty boxes. Now: × to
+  close the mini window, ✔ on a selected block and "Rework ✔", and ‹ › for the
+  arrows. Tags v1.1.10 to v1.1.18 are pushed. The remote's v1.1.0 points at the
+  T-08 commit, not T-01; left alone (fix with `git push --force origin v1.1.0`).
+
+2026-12-04  T-22 done (1.1.19, tag v1.1.19)
+  Team words: move, waiting move, team day summary.
+  - App: the Team tab button says "Move team…" (or "Join a team…").
+  - The locked message now ends "saved here, but its summary is locked."
+  - Comments, test names, the plan and CLI_API say summary and waiting move.
+  - Kept: `team cancel-move`, JSON `pending_move`, codes `move_pending` and
+    `no_pending_move` (note in CLI_API.md 5.3a). All workspace tests pass.
+  Next: T-23 (docs only: "Moving to another team" matches T-Q12).

@@ -283,7 +283,7 @@ pub enum TeamAction {
     Dismiss,
 }
 
-/// The picker: a pending move with its cancel button, then the join form,
+/// The picker: a waiting move with its cancel button, then the join form,
 /// the warning to confirm, and Leave team.
 fn picker(ui: &mut egui::Ui, form: &mut TeamForm, moving: Option<&str>, in_team: bool, act: &mut Option<TeamAction>) {
     if let Some(m) = moving {
@@ -324,7 +324,7 @@ fn picker(ui: &mut egui::Ui, form: &mut TeamForm, moving: Option<&str>, in_team:
     }
     if !form.open {
         ui.horizontal(|ui| {
-            if ui.button(if in_team { "Change team…" } else { "Join a team…" }).clicked() {
+            if ui.button(if in_team { "Move team…" } else { "Join a team…" }).clicked() {
                 form.open = true;
             }
             if in_team && moving.is_none() && ui.button("Leave team…").clicked() {
