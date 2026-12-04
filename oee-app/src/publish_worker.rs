@@ -33,6 +33,9 @@ pub enum Job {
 pub struct Done {
     pub date: NaiveDate,
     pub published: Published,
+    /// Published by the once-a-minute or catch-up work (the outbox, a rules
+    /// republish, recent days), not by a save the person made.
+    pub background: bool,
 }
 
 /// Which publishing results are worth a message, so one isn't repeated on
@@ -54,8 +57,14 @@ impl TeamNotices {
     /// problem later is said again. A success for another date leaves a locked
     /// or wrong-cycle message alone: today's minute publish doesn't make an
     /// old locked day say so again every minute.
+    ///
+    /// Background results clear messages the same way, so a day the outbox
+    /// publishes once the folder is back lets the same problem be said again
+    /// later. A background problem is never said: it is about a day the person
+    /// didn't just save, and the outbox keeps retrying it.
     pub fn note(&mut self, done: &Done) -> Option<String> {
         match &done.published {
+            Published::Locked { .. } | Published::WrongCycle { .. } | Published::Queued { .. } if done.background => None,
             Published::Locked { .. } | Published::WrongCycle { .. } | Published::Queued { .. } => {
                 let text = done.published.message(done.date);
                 if self.last.as_ref().is_some_and(|(_, _, t)| *t == text) {
@@ -78,7 +87,7 @@ impl TeamNotices {
 
 /// Runs one job. The real one publishes through `oee_store::publish`; tests
 /// swap in a slow one.
-pub type Runner = Box<dyn FnMut(&Job) -> Option<Done> + Send>;
+pub type Runner = Box<dyn FnMut(&Job) -> Vec<Done> + Send>;
 
 pub struct PublishWorker {
     jobs: Option<Sender<Job>>,
@@ -122,7 +131,7 @@ impl PublishWorker {
                             let _ = ack.send(());
                             continue;
                         }
-                        if let Some(d) = runner(job) {
+                        for d in runner(job) {
                             if done_tx.send(d).is_err() {
                                 return;
                             }
@@ -167,22 +176,24 @@ fn superseded(job: &Job, later: &[Job]) -> bool {
     })
 }
 
-fn run(store: &Store, who: &Publisher, job: &Job) -> Option<Done> {
+fn run(store: &Store, who: &Publisher, job: &Job) -> Vec<Done> {
+    let background = |results: Vec<(NaiveDate, Published)>| {
+        results.into_iter().map(|(date, published)| Done { date, published, background: true }).collect::<Vec<_>>()
+    };
     match *job {
         Job::Day { date, today, now, local } => {
-            Some(Done { date, published: publish::publish_day(store, date, today, now, local, who) })
+            vec![Done { date, published: publish::publish_day(store, date, today, now, local, who), background: false }]
         }
-        Job::Recent { today, now, local } => {
-            publish::publish_recent(store, today, now, local, who);
-            None
-        }
+        Job::Recent { today, now, local } => background(publish::publish_recent(store, today, now, local, who)),
         Job::Minute { today, now, local } => {
-            publish::republish_for_rules(store, today, now, local, who);
-            publish::flush_outbox(store, today, now, local, who);
-            None
+            // Every result comes back, so a day the outbox publishes clears a
+            // couldn't-reach message (T-19).
+            let mut done = background(publish::republish_for_rules(store, today, now, local, who));
+            done.extend(background(publish::flush_outbox(store, today, now, local, who)));
+            done
         }
         #[cfg(test)]
-        Job::Flush(_) => None,
+        Job::Flush(_) => Vec::new(),
     }
 }
 
@@ -214,7 +225,7 @@ mod tests {
             let Job::Day { date, now, .. } = *job else { unreachable!() };
             log.lock().unwrap().push((date, now));
             *b.lock().unwrap() -= 1;
-            Some(Done { date, published: Published::NoTeam })
+            vec![Done { date, published: Published::NoTeam, background: false }]
         }));
 
         // The first job hangs; four more pile up behind it, all sent at once.
@@ -238,7 +249,26 @@ mod tests {
     }
 
     fn done(d: u32, published: Published) -> Done {
-        Done { date: date(d), published }
+        Done { date: date(d), published, background: false }
+    }
+
+    fn background(d: u32, published: Published) -> Done {
+        Done { date: date(d), published, background: true }
+    }
+
+    #[test]
+    fn the_outbox_publishing_a_day_lets_the_folder_message_be_said_again() {
+        // Saturday, nothing started: only Friday (the 8th) is ever published.
+        let mut n = TeamNotices::default();
+        assert!(n.note(&done(8, queued())).is_some(), "editing Friday offline is said");
+        // The outbox retries in the background while the folder is still away: quiet.
+        assert_eq!(n.note(&background(8, queued())), None);
+        // The folder is back and the outbox publishes Friday.
+        assert_eq!(n.note(&background(8, published())), None);
+        // It drops out again and Friday is edited again: said again.
+        assert!(n.note(&done(8, queued())).is_some());
+        // A background problem for a day nobody touched is never said.
+        assert_eq!(n.note(&background(2, locked())), None);
     }
 
     fn queued() -> Published {

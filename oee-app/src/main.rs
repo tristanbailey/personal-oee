@@ -1449,6 +1449,37 @@ mod tests {
     }
 
     #[test]
+    fn a_day_the_outbox_publishes_lets_the_folder_message_come_back() {
+        // No day running (a Saturday, say): only a past day is published.
+        let today = Local::now().date_naive();
+        let friday = today - chrono::Duration::days(1);
+        let (data, shared) = in_a_team("outbox-message", today - chrono::Duration::days(30));
+        store::Store::new(&data).save_day(friday, &oee_core::DayRecord::new(hm(9, 0), hm(17, 40), vec![])).unwrap();
+        let mut app = App::open(Some(store::Store::new(&data)), today, hm(10, 0));
+        let away = shared.with_extension("away");
+        let reach = |app: &App| app.messages.iter().filter(|m| m.starts_with("Couldn't reach Team A's folder")).count();
+
+        // The folder is away: editing Friday says so, and Friday waits in the outbox.
+        std::fs::rename(&shared, &away).unwrap();
+        app.publish(friday);
+        app.finish_publishing();
+        assert_eq!(reach(&app), 1, "{:?}", app.messages);
+
+        // It's back: the once-a-minute work publishes Friday from the outbox.
+        std::fs::rename(&away, &shared).unwrap();
+        app.publishing.send(publish_worker::Job::Minute { today, now: hm(10, 1), local: app.settings.core });
+        app.finish_publishing();
+        assert!(shared.join("members/ana-1/days").join(format!("{friday}.json")).exists());
+
+        // Away again, and Friday is edited again: said again.
+        std::fs::rename(&shared, &away).unwrap();
+        app.publish(friday);
+        app.finish_publishing();
+        assert_eq!(reach(&app), 2, "{:?}", app.messages);
+        let _ = std::fs::remove_dir_all(data.parent().unwrap());
+    }
+
+    #[test]
     fn saving_today_publishes_it_to_the_team() {
         let today = Local::now().date_naive();
         let (data, shared) = in_a_team("publish-today", today - chrono::Duration::days(30));

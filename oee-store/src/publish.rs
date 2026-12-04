@@ -304,7 +304,13 @@ fn try_publish(store: &Store, date: NaiveDate, today: NaiveDate, now: u32, local
         return Published::WrongCycle { team_name, day: record.cycle_minutes, team: team_cycle };
     }
     let cycle = record.cycle_minutes;
-    let tracker = Tracker::resume(record, Settings { cycle_minutes: cycle, ..local }, minute_for(date, today, now));
+    // The team's target on that date, not the person's settings now: after a
+    // move those hold the new team's target, and a day saved without
+    // `scored_with` would be scored with it. A day that has `scored_with`
+    // keeps it (`DayRecord::inputs_until`).
+    let team_target = cfg.setting_on(date).base_target;
+    let scoring = Settings { cycle_minutes: cycle, base_target: team_target, ..local };
+    let tracker = Tracker::resume(record, scoring, minute_for(date, today, now));
     let inputs = SavedInputs::from(tracker.inputs_at(minute_for(date, today, now)));
     // T-14: only the person's own file for the date; a teammate's file that
     // hasn't synced yet doesn't hold this day back.
@@ -457,6 +463,19 @@ mod tests {
 
     fn summary_in_team(s: &Setup, d: u32) -> Option<TeamDaySummary> {
         FolderChannel::new(&s.shared).fetch(date(d), date(d)).unwrap().summaries.pop()
+    }
+
+    #[test]
+    fn a_day_without_scored_with_uses_the_team_target_for_its_date_not_the_settings_now() {
+        // After a move, the person's settings hold the new team's target (10).
+        // Team A's day from before the move is still scored with A's 20.
+        let s = setup("team-target");
+        let mut day = worked_day();
+        day.scored_with = None;
+        s.store.save_day(date(5), &day).unwrap();
+        let after_move = Settings { base_target: 10, ..Settings::default() };
+        publish_day(&s.store, date(5), date(6), hm(9, 0), after_move, &who());
+        assert_eq!(summary_in_team(&s, 5).unwrap().inputs.target_points, 20);
     }
 
     #[test]

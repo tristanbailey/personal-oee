@@ -118,3 +118,14 @@
     open (2 important: a folder message can stay hidden after the outbox publishes;
     the old team's days can be republished with the new team's target).
   Phase 1 tasks are all done.
+
+2026-12-04  T-27 and T-28 done (1.1.20, tag v1.1.20): the two important findings
+  from the review of pull request #7. The six minor findings are left, by choice.
+  - T-27: the publishing thread sends back every catch-up and once-a-minute
+    result, marked background. An outbox success clears a "couldn't reach" message,
+    so a later outage is said again. Background problems aren't shown.
+  - T-28: a day saved without scored_with is published with the team's target for
+    its date (cfg.setting_on), not the person's settings now, which after a move
+    hold the new team's target.
+  - Tests: 1 app, 1 worker, 1 store. Each new test fails without its fix. All pass.
+  Still open: the app's move warning says earlier days "can no longer be changed".
