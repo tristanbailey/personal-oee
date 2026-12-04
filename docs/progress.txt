@@ -74,3 +74,18 @@
     "days off left out". This replaces the "not changed" note above.
   - Kept on purpose: the `holiday-week` alias and its tests, the dated PRD changelog,
     the glossary's Avoid list, and the notes describing the rename.
+
+2026-12-04  T-21 done (1.1.17, tag v1.1.17)
+  "Lost time" for unplanned time lost; "a stop" for the running shortcut;
+  "downtime" only in Planned downtime.
+  - App: "Stop work" / "Back to work" on the button, mini widget and tray (were
+    Start/Stop downtime); "Stopped…" on the current block; "Stop shortcut" in Settings.
+  - CLI: "A stop has been running since …", "No stop is running.", and the command
+    summaries say stop and lost time. Team report CSV column is now `Lost minutes`.
+  - PRD: lost time, lost blocks and stop throughout. Availability uses "Lost minutes"
+    (FR-044). Section 5.2 is now "Categories & Lost Time". Changelog line added.
+  - Kept: command names (`day downtime start/stop`), sim steps, mode kind `downtime`,
+    error codes, JSON keys `downtime_minutes` and `downtime`, and the totals CSV's
+    `Total downtime` (D-60, the owner's spreadsheet). Listed in CLI_API.md 5.1.
+  - Checked the two CLI messages on a throwaway folder. All workspace tests pass.
+  Next: T-22 (team words: move, waiting move, summary).

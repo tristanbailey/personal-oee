@@ -1,6 +1,6 @@
 //! The mini widget (D-57): a small always-on-top window that stays beside
 //! other work. It shows the block countdown, the day as a strip of blocks,
-//! today's OEE, and two buttons: Downtime (the D-17 toggle) and Rework. When
+//! today's OEE, and two buttons: Stop work (the D-17 toggle) and Rework. When
 //! lost blocks wait for a category at Planned Downtime or the end of the day
 //! it offers the five categories (FR-026).
 //!
@@ -271,7 +271,7 @@ mod tests {
     fn the_toggle_works_like_the_main_window_and_counts_lost_blocks() {
         let mut t = day();
         t.tick(hm(10, 0));
-        assert_eq!(view(Some(&t), hm(10, 0)).toggle.label, "Start downtime");
+        assert_eq!(view(Some(&t), hm(10, 0)).toggle.label, "Stop work");
         t.toggle_downtime_report(hm(10, 5));
         t.tick(hm(10, 50));
         let v = view(Some(&t), hm(10, 50));

@@ -73,7 +73,7 @@ pub fn show(ui: &mut egui::Ui, form: &mut SettingsForm) -> bool {
                 ui.label("%");
             });
             ui.end_row();
-            ui.label("Downtime shortcut");
+            ui.label("Stop shortcut");
             ui.horizontal(|ui| {
                 ui.checkbox(&mut form.ctrl, "Ctrl");
                 ui.checkbox(&mut form.alt, "Option");

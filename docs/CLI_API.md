@@ -21,7 +21,7 @@
 |---|---|---|---|
 | G1 | **No library crate for the non-UI app logic.** `Store`, `AppSettings`/`GoalSetting`, `planned_for`, `parse_hhmm`, `build_days`, `resolve` and the week and loss-bar builders live in `oee-app`, a binary crate that also pulls in egui, tray, hotkey and notifications. | `oee-app/src/*.rs` | The CLI can't import them, and copying them would let the CLI and the app drift apart. |
 | G2 | **Data folder is hard-coded** to `~/Library/Application Support/PersonalOEE` (`Store::default_location`). | `store.rs` | Tests would read and write the user's real data. An agent needs a throwaway sandbox. |
-| G3 | **The clock is the system clock.** `now_minutes()` reads `Local::now()`. Only a debug-build "practice" offset exists. | `main.rs`, `practice.rs` | Agents can't test 10:05–10:30 downtime without waiting 25 minutes. Every command needs an explicit `--now`. |
+| G3 | **The clock is the system clock.** `now_minutes()` reads `Local::now()`. Only a debug-build "practice" offset exists. | `main.rs`, `practice.rs` | Agents can't test a 10:05–10:30 stop without waiting 25 minutes. Every command needs an explicit `--now`. |
 | G4 | **The running app doesn't re-read today's file.** It loads at launch and on day roll-over, and writes only when its in-memory JSON differs from `last_saved`. | `main.rs` `load_day`, `save_if_changed` | A CLI edit to today's record while the app is open is silently overwritten by the app's next change. See section 6. |
 | G5 | **`settings.rs` mixes data and UI** (`AppSettings`, `Shortcut::to_hotkey`, `SettingsForm`, egui `show`). | `settings.rs` | The data and validation part must move to the library; the egui and hotkey part stays. |
 | G6 | **Block addressing is by start minute (`u32`).** | `timeline.rs` | The CLI needs a stable, readable form: `HH:MM` within a date. |
@@ -125,16 +125,18 @@ Each row says what the UI does today and which core call backs it, so the CLI ca
 | Command | Does | Backed by | Notes |
 |---|---|---|---|
 | `office-oee day start [--at HH:MM]` | Start the day. Snaps to the 00/20/40 grid, takes today's planned windows from the calendar. | `Tracker::start_day`, `start::planned_for` | D-48, D-49. Refuses (code `day_exists`) if the date already has a record. |
-| `office-oee day status` | Mode, current block, time left in block, since-when for downtime, today's metrics so far. | `Tracker::resume` + `inputs_at` | The "Today" screen as JSON. |
-| `office-oee day toggle` | Downtime ⇄ Work. Returns the stop summary when a stop ends. | `toggle_downtime_report` | Same message data as D-18: `{minutes, lost_blocks}`. Refused during Planned or after the day ends. |
+| `office-oee day status` | Mode, current block, time left in block, since when a stop has been running, today's metrics so far. | `Tracker::resume` + `inputs_at` | The "Today" screen as JSON. |
+| `office-oee day toggle` | Start a stop ⇄ back to Work. Returns the stop summary when a stop ends. | `toggle_downtime_report` | Same message data as D-18: `{minutes, lost_blocks}`. Refused during Planned or after the day ends. |
 | `office-oee day downtime start` / `stop` | Explicit forms of the toggle. Refuse if already in that state. | `toggle_downtime_report` | Safer for agents than a blind toggle. Preferred in scripts. |
 | `office-oee day extend --to HH:MM` | Move the finish later; reopens an ended day. | `extend_to` | FR-006. |
 | `office-oee day trim --from HH:MM` | Remove the blocks before a time; the day starts there. Edits and stops before it are dropped. | `trim_start_to` | Time must be later than the start and on the 20-minute grid. Works on any `--date`. |
 | `office-oee day end` | End the day now. | `end_now` | D-27. |
 | `office-oee day finish` | Finalise: uncategorised lost blocks default to System Down. | `finalise` | FR-027. |
-| `office-oee day show [--date]` | The full record: start, end, planned, downtime events, every block, metrics. | `DayRecord`, `blocks_until`, `day_result` | The past-day view as JSON. |
+| `office-oee day show [--date]` | The full record: start, end, planned, stops, every block, metrics. | `DayRecord`, `blocks_until`, `day_result` | The past-day view as JSON. |
 | `office-oee day list [--from --to]` | Saved dates with status and OEE. | `Store::list_days` | |
 | `office-oee day delete --date D --yes` | Remove a saved day. | `Store` | New (the UI has no delete today). Makes test cleanup easy. |
+
+**Words (T-21):** unplanned time lost is **lost time**, and the running shortcut is **a stop**; "downtime" is kept for Planned downtime (GLOSSARY.md). Messages and command summaries say so. The names an agent matches on are unchanged: the `day downtime start` / `stop` commands, the sim steps `downtime.start` / `downtime.stop`, the mode kind `downtime`, the error codes `already_in_downtime` and `not_in_downtime`, and the JSON keys `downtime_minutes` (lost minutes, FR-044) and `downtime` (the day's stops). The `team report --csv` column is now `Lost minutes` (was `Downtime minutes`); the totals CSV keeps `Total downtime` because it copies the owner's spreadsheet (D-60).
 
 ### 5.2 Blocks (editing)
 

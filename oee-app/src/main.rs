@@ -876,7 +876,7 @@ impl eframe::App for App {
                 }
                 if ui
                     .selectable_label(self.mini_open, "Mini widget")
-                    .on_hover_text("A small always-on-top window with the countdown, Downtime and Rework")
+                    .on_hover_text("A small always-on-top window with the countdown, Stop work and Rework")
                     .clicked()
                 {
                     self.mini_open = !self.mini_open;

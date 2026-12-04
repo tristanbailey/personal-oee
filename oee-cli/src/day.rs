@@ -293,9 +293,9 @@ fn toggle(ctx: &Context, want: Want) -> Result<Reply, CliError> {
                 .hint("Run `office-oee day extend --to HH:MM` to reopen it."))
         }
         (Mode::Downtime { since }, Want::Start) => {
-            return refuse("already_in_downtime", format!("Downtime has been running since {}.", hhmm(since)))
+            return refuse("already_in_downtime", format!("A stop has been running since {}.", hhmm(since)))
         }
-        (Mode::Work, Want::Stop) => return refuse("not_in_downtime", "No downtime is running.".into()),
+        (Mode::Work, Want::Stop) => return refuse("not_in_downtime", "No stop is running.".into()),
         _ => {}
     }
     let toggled = t.toggle_downtime_report(ctx.now.minutes);

@@ -67,7 +67,7 @@ pub fn rows(record: &DayRecord, now: u32, mode: Mode) -> Vec<Row> {
         let current = !ended && b.start <= now && now < b.end;
         let (fill, label) = match b.kind {
             BlockKind::Planned(k) => (Fill::Planned, planned_label(record, b.start, k)),
-            _ if current && in_downtime => (Fill::Lost, "Downtime…".into()),
+            _ if current && in_downtime => (Fill::Lost, "Stopped…".into()),
             BlockKind::Work { .. } if current => (Fill::Work, "In progress".into()),
             BlockKind::Work { .. } if !finished => (Fill::Future, String::new()),
             BlockKind::Work { rework } => (
@@ -416,7 +416,7 @@ mod tests {
         let rows = rows(&r, hm(10, 10), Mode::Downtime { since: hm(10, 5) });
         let c = cell(&rows, 10, 0);
         assert!(c.current);
-        assert_eq!((c.fill, c.label.as_str()), (Fill::Lost, "Downtime…"));
+        assert_eq!((c.fill, c.label.as_str()), (Fill::Lost, "Stopped…"));
     }
 
     #[test]
