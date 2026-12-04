@@ -104,3 +104,17 @@
   - Kept: `team cancel-move`, JSON `pending_move`, codes `move_pending` and
     `no_pending_move` (note in CLI_API.md 5.3a). All workspace tests pass.
   Next: T-23 (docs only: "Moving to another team" matches T-Q12).
+
+2026-12-04  T-23 done (docs only, no version bump)
+  The plan's "Moving to another team" section now matches T-Q12. Edits to days up
+  to the membership's last day are republished to the old team until its edit window
+  locks them. Days after that go to the new team or to no team.
+  - Also corrected: the quoted warning no longer says "won't change". A day without
+    `team` (saved before T-08) is published to the membership covering it. The day
+    file records the team id only.
+  - Still wrong in code: the app's move warning says earlier days "can no longer be
+    changed in its figures" (moves::JoinPlan::warning).
+  - Pull request #7 was merged, without T-22. The review's 8 findings are still
+    open (2 important: a folder message can stay hidden after the outbox publishes;
+    the old team's days can be republished with the new team's target).
+  Phase 1 tasks are all done.
