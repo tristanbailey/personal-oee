@@ -1,6 +1,6 @@
 # Example data
 
-`week/` is a ready-made data folder for testing: one working week (Mon 2 – Fri 6 Nov 2026) with a lunch break every day, a Tuesday meeting, lost time in several categories with notes, Rework, a holiday on Wednesday, a long Thursday and a short Friday. The week scores 84.9% OEE, just under the default 85% goal.
+`week/` is a ready-made data folder for testing: one working week (Mon 2 – Fri 6 Nov 2026) with a lunch break every day, a Tuesday meeting, lost time in several categories with notes, Rework, a day off on Wednesday, a long Thursday and a short Friday. The week scores 84.9% OEE, just under the default 85% goal.
 
 | Day | What it shows |
 |---|---|

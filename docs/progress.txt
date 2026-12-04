@@ -61,3 +61,16 @@
   - Checked: `report week --text` on a copy of examples/week shows
     `status: day-off`. All workspace tests pass.
   Next: T-21 ("Lost time" for unplanned time lost).
+
+2026-12-04  T-20 follow-up (no version bump: docs, test names and the prototype only)
+  Checked everything that might still look for "holiday" after the rename.
+  - Nothing reads the CLI's old `holiday` value: no test, script, sim scenario,
+    example or skill, inside or outside the repo. Day files don't store a status.
+  - Renamed test functions that still said holiday (oee-core rules, export and trends
+    tests; an oee-cli report test). Updated examples/README.md line 3 and the finished
+    backlog items that describe the app as it is now (D-34, D-36, D-39, D-51, D-52,
+    D-55, D-59, D-60, C-09).
+  - web/index.html (browser prototype): status `day-off`, pill "Day off", and
+    "days off left out". This replaces the "not changed" note above.
+  - Kept on purpose: the `holiday-week` alias and its tests, the dated PRD changelog,
+    the glossary's Avoid list, and the notes describing the rename.

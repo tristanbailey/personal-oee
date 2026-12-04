@@ -39,7 +39,7 @@ fn a_week_is_pooled_not_averaged() {
 }
 
 #[test]
-fn holidays_are_left_out_and_an_all_holiday_week_is_skipped() {
+fn days_off_are_left_out_and_an_all_days_off_week_is_skipped() {
     let s = weekly_series(vec![
         (1, Some(day(20, 0))),
         (1, None),

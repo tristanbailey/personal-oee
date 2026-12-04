@@ -81,7 +81,7 @@ fn close(a: &Value, b: f64) {
 }
 
 #[test]
-fn report_day_matches_the_engine_and_a_missing_day_is_a_holiday() {
+fn report_day_matches_the_engine_and_a_missing_day_is_a_day_off() {
     let s = Sandbox::new("day");
     let v = s.ok(&["report", "day", "--date", "2026-10-27"]);
     let want = day_result(Some(&tuesday().inputs(&Settings::default()))).metrics;

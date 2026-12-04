@@ -115,7 +115,7 @@ kbd { font-family: var(--f-data); font-size: 13px; border: 1px solid currentColo
 .btn.danger { color: var(--down); }
 .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .pill { display: inline-flex; align-items: center; gap: 5px; border-radius: 999px; padding: 2px 9px; font-size: 12px; font-weight: 600; white-space: nowrap; }
-.pill.holiday { background: var(--sunk); color: var(--muted); }
+.pill.day-off { background: var(--sunk); color: var(--muted); }
 .pill.zero { background: var(--down-soft); color: var(--down); }
 .pill.over { background: var(--plan-soft); color: var(--plan); }
 .pill.ok { background: var(--work-soft); color: var(--work); }
@@ -347,7 +347,7 @@ function metrics(i) {
   return { availability, efficiency, quality, oee: availability * efficiency * quality, over: efficiency > 1 };
 }
 function dayResult(i) {
-  if (!i) return { status: "holiday", m: ZERO };
+  if (!i) return { status: "day-off", m: ZERO };
   if (!i.work) return { status: "zero", m: ZERO };
   return { status: "worked", m: metrics(i) };
 }
@@ -541,7 +541,7 @@ function tiles(m, i, opts = {}) {
 }
 
 function statusPill(res) {
-  if (res.status === "holiday") return `<span class="pill holiday">Holiday</span>`;
+  if (res.status === "day-off") return `<span class="pill day-off">Day off</span>`;
   if (res.status === "zero") return `<span class="pill zero">0% day</span>`;
   if (res.m.over) return `<span class="pill over">Over capacity</span>`;
   return `<span class="pill ok">Worked</span>`;
@@ -618,7 +618,7 @@ function renderToday() {
     </section>`;
     return html;
   }
-  if (!rec0) return html + `<p class="muted">Nothing logged on ${dayLabel(key)}. It counts as a holiday.</p>`;
+  if (!rec0) return html + `<p class="muted">Nothing logged on ${dayLabel(key)}. It counts as a day off.</p>`;
 
   const day = computeDay(key);
   const { rec, blocks, inputs, res } = day;
@@ -691,7 +691,7 @@ function renderWeek() {
     <div class="weeknav"><button data-act="wk" data-v="-1" aria-label="Previous week">‹</button>
       <h2>${mon.getDate()} ${MON[mon.getMonth()]} – ${sun.getDate()} ${MON[sun.getMonth()]}</h2>
       <button data-act="wk" data-v="1" aria-label="Next week">›</button></div>
-    <span class="small muted">${rep.n ? `Pooled from ${rep.n} working ${rep.n === 1 ? "day" : "days"}, holidays left out` : "No working days this week"}</span></div>`;
+    <span class="small muted">${rep.n ? `Pooled from ${rep.n} working ${rep.n === 1 ? "day" : "days"}, days off left out` : "No working days this week"}</span></div>`;
   html += tiles(rep.m, rep.n ? rep.totals : null, { oeeNote: "Week, pooled" });
 
   const rows = days.filter(({ k, d }) => d || wdIdx(fromKey(k)) < 5).map(({ k, d }) => {

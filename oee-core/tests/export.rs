@@ -71,7 +71,7 @@ fn percentages_are_plain_numbers_between_0_and_1() {
 }
 
 #[test]
-fn a_holiday_is_a_zero_row() {
+fn a_day_off_is_a_zero_row() {
     let csv = days_csv(&[day_off("2026-10-27")], &Settings::default());
     let c = cells(lines(&csv)[1]).into_iter().map(String::from).collect::<Vec<_>>();
     assert_eq!(&c[0..2], ["2026-10-27", "day_off"]);
@@ -219,7 +219,7 @@ fn totals_for_a_normal_day_match_the_spreadsheet_example() {
 }
 
 #[test]
-fn totals_for_a_holiday_are_a_row_of_zeros() {
+fn totals_for_a_day_off_are_a_row_of_zeros() {
     assert_eq!(totals_row(day_off("2026-10-27")), "Oct 27,44,0,0,0,0,0,0,0,0,0,0,0");
 }
 
