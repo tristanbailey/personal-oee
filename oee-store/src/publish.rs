@@ -4,9 +4,8 @@
 //! [`TeamDaySummary`] into the team folder, raising the revision only when the
 //! totals change. A day is published only when:
 //!
-//! - it belongs to a team (`teams.json`),
-//! - the person is still in that team today (after a move the old team's copy
-//!   is frozen),
+//! - it belongs to a team (`teams.json`): days up to and including the last
+//!   day of a membership stay with that team after a move or leave (T-Q12),
 //! - it is inside the team's edit window (older days are locked for the team),
 //! - its cycle time is the team's on that date.
 //!
@@ -39,8 +38,6 @@ pub enum Published {
     Published { team_name: String, revision: u32 },
     /// Older than the team's edit window: the team copy stays as it was.
     Locked { team_name: String, age_days: i64, window_days: u32 },
-    /// The person has moved on from that team: its copy is frozen.
-    Frozen { team_name: String },
     /// Scored with a cycle time the team doesn't use on that date.
     WrongCycle { team_name: String, day: u32, team: u32 },
     /// The team folder couldn't be reached; the date is in the outbox.
@@ -59,9 +56,6 @@ impl Published {
             Published::Locked { team_name, age_days, window_days } => format!(
                 "{date} is {age_days} days old, outside {team_name}'s {window_days}-day edit window: saved here, but the team copy is locked."
             ),
-            Published::Frozen { team_name } => {
-                format!("You've moved on from {team_name}, so its copy of {date} is frozen. Saved here only.")
-            }
             Published::WrongCycle { team_name, day, team } => format!(
                 "{date} uses {day}-minute blocks but {team_name} uses {team}, so it wasn't published."
             ),
@@ -80,7 +74,6 @@ impl Published {
             Published::Unchanged { .. } => "unchanged",
             Published::Published { .. } => "published",
             Published::Locked { .. } => "locked",
-            Published::Frozen { .. } => "frozen",
             Published::WrongCycle { .. } => "wrong_cycle",
             Published::Queued { .. } => "queued",
         }
@@ -276,10 +269,10 @@ pub fn publish_day(store: &Store, date: NaiveDate, today: NaiveDate, now: u32, l
 fn try_publish(store: &Store, date: NaiveDate, today: NaiveDate, now: u32, local: Settings, who: &Publisher) -> Published {
     let ms: Memberships = store.load_memberships().unwrap_or_default();
     let Some(m) = ms.on(date) else { return Published::NoTeam };
+    // T-Q12: a day is published to the team whose membership covers it, even
+    // after a move or leave, until the team's edit window locks it. Days after
+    // the last day aren't covered, so they publish nothing (NoTeam above).
     let team_name = m.team_name.clone();
-    if ms.on(today).map(|c| &c.team) != Some(&m.team) {
-        return Published::Frozen { team_name };
-    }
     // An unreadable day file is left alone: never publish or withdraw a guess.
     let Ok(record) = store.load_day(date) else { return Published::NoDay };
     let ch = FolderChannel::new(&m.folder);
@@ -351,6 +344,38 @@ pub fn flush_outbox(store: &Store, today: NaiveDate, now: u32, local: Settings, 
         .collect()
 }
 
+/// Saved days from the oldest still inside an edit window up to `today`:
+/// the widest window among the person's teams, since `publish_day` locks
+/// each day by its own team's.
+fn recent_days(store: &Store, ms: &Memberships, today: NaiveDate) -> Vec<NaiveDate> {
+    let window = ms
+        .entries
+        .iter()
+        .filter_map(|m| FolderChannel::new(&m.folder).team().ok())
+        .map(|c| c.edit_window_days)
+        .max()
+        .unwrap_or(crate::team::DEFAULT_EDIT_WINDOW_DAYS);
+    let oldest = today - chrono::Duration::days(i64::from(window));
+    store.list_days().into_iter().filter(|d| (oldest..=today).contains(d)).collect()
+}
+
+/// T-15: publish every saved day before `today` still inside its edit
+/// window, with its whole-day totals. Puts right a day whose team copy was
+/// left part-way (the app quit or the Mac slept before the day ended); days
+/// already up to date come back `Unchanged` and write nothing. Run when the
+/// app starts.
+pub fn publish_recent(store: &Store, today: NaiveDate, now: u32, local: Settings, who: &Publisher) -> Vec<(NaiveDate, Published)> {
+    let ms: Memberships = store.load_memberships().unwrap_or_default();
+    if ms.entries.is_empty() {
+        return Vec::new();
+    }
+    recent_days(store, &ms, today)
+        .into_iter()
+        .filter(|d| *d < today)
+        .map(|d| (d, publish_day(store, d, today, now, local, who)))
+        .collect()
+}
+
 /// T-07: when the scoring rules have gone up since the last run, republish
 /// every saved day still inside its team's edit window, so recent team figures
 /// all use the new rules. Older days keep their summaries (the team report
@@ -364,19 +389,8 @@ pub fn republish_for_rules(store: &Store, today: NaiveDate, now: u32, local: Set
         // Not in a team: nothing to republish, and nothing to remember.
         return Vec::new();
     }
-    // The widest edit window among the teams; publish_day locks each day by its own team's.
-    let window = ms
-        .entries
-        .iter()
-        .filter_map(|m| FolderChannel::new(&m.folder).team().ok())
-        .map(|c| c.edit_window_days)
-        .max()
-        .unwrap_or(crate::team::DEFAULT_EDIT_WINDOW_DAYS);
-    let oldest = today - chrono::Duration::days(i64::from(window));
-    let done: Vec<(NaiveDate, Published)> = store
-        .list_days()
+    let done: Vec<(NaiveDate, Published)> = recent_days(store, &ms, today)
         .into_iter()
-        .filter(|d| (oldest..=today).contains(d))
         .map(|d| (d, publish_day(store, d, today, now, local, who)))
         .collect();
     // Days that couldn't be reached sit in the outbox and are retried under
@@ -488,16 +502,36 @@ mod tests {
     }
 
     #[test]
-    fn no_team_no_day_and_a_frozen_team_publish_nothing() {
-        let s = setup("frozen");
+    fn after_leaving_days_up_to_the_last_day_still_publish_and_later_days_do_not() {
+        let s = setup("left");
         assert_eq!(publish_day(&s.store, date(3), date(5), 0, Settings::default(), &who()), Published::NoTeam);
         assert_eq!(publish_day(&s.store, date(5), date(5), 0, Settings::default(), &who()), Published::NoDay);
-        s.store.save_day(date(5), &worked_day()).unwrap();
+        s.store.save_day(date(6), &worked_day()).unwrap();
+        s.store.save_day(date(7), &worked_day()).unwrap();
         let mut ms = s.store.load_memberships().unwrap();
-        ms.leave(date(7)).unwrap();
+        ms.leave(date(7)).unwrap(); // last day the 6th
         s.store.save_memberships(&ms).unwrap();
-        assert_eq!(publish_day(&s.store, date(5), date(8), 0, Settings::default(), &who()).code(), "frozen");
-        assert_eq!(team_copy(&s, 5), None);
+        // T-Q12: the last day is still the team's inside the edit window.
+        assert_eq!(publish_day(&s.store, date(6), date(8), 0, Settings::default(), &who()).code(), "published");
+        assert!(team_copy(&s, 6).is_some());
+        assert_eq!(publish_day(&s.store, date(7), date(8), 0, Settings::default(), &who()), Published::NoTeam);
+        assert_eq!(team_copy(&s, 7), None);
+    }
+
+    #[test]
+    fn a_day_left_part_published_is_put_right_by_publish_recent() {
+        let s = setup("recent");
+        s.store.save_day(date(5), &worked_day()).unwrap();
+        s.store.save_day(date(6), &worked_day()).unwrap();
+        // The app quit at 11:00 on the 5th and the 6th was published whole.
+        publish_day(&s.store, date(5), date(5), hm(11, 0), Settings::default(), &who());
+        publish_day(&s.store, date(6), date(7), 0, Settings::default(), &who());
+        let part = team_copy(&s, 5).unwrap();
+        let done = publish_recent(&s.store, date(7), hm(9, 0), Settings::default(), &who());
+        assert_eq!(done.iter().map(|(d, p)| (*d, p.code())).collect::<Vec<_>>(), [(date(5), "published"), (date(6), "unchanged")]);
+        let whole = team_copy(&s, 5).unwrap();
+        assert!(whole.inputs.work_points > part.inputs.work_points);
+        assert_eq!(whole.revision, part.revision + 1);
     }
 
     #[test]

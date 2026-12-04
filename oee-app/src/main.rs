@@ -113,6 +113,8 @@ struct App {
     team: team_screen::TeamLoader,
     /// T-08: the team picker.
     team_form: team_screen::TeamForm,
+    /// T-15: recent days have been checked for part-published totals this run.
+    caught_up: bool,
 }
 
 /// A week's records, reloaded when the week changes or every couple of seconds.
@@ -200,6 +202,7 @@ impl App {
             team_monday: week_screen::week_start(today),
             team: Default::default(),
             team_form: Default::default(),
+            caught_up: false,
             trend_range: trends_screen::Range::Weeks12,
             past_day: None,
             hotkey: None,
@@ -377,7 +380,7 @@ impl App {
         let p = publish_day(store, date, Local::now().date_naive(), self.now, self.settings.core, &self.publisher);
         let worth_saying = matches!(
             p,
-            Published::Locked { .. } | Published::Frozen { .. } | Published::WrongCycle { .. } | Published::Queued { .. }
+            Published::Locked { .. } | Published::WrongCycle { .. } | Published::Queued { .. }
         );
         if worth_saying {
             let msg = p.message(date);
@@ -496,6 +499,14 @@ impl App {
 
     /// Once a minute: today's totals so far, and anything waiting in the outbox.
     fn publish_periodically(&mut self) {
+        if !self.caught_up {
+            // T-15: once per run, put right recent days left part-published.
+            self.caught_up = true;
+            if let Some(store) = &self.store {
+                let today = Local::now().date_naive();
+                oee_store::publish::publish_recent(store, today, self.now, self.settings.core, &self.publisher);
+            }
+        }
         if self.last_publish.elapsed() < std::time::Duration::from_secs(60) {
             return;
         }
@@ -588,6 +599,12 @@ impl App {
             return;
         }
         self.save_if_changed();
+        // T-15: the day just ended, with its whole-day totals, even if
+        // nothing changed since the last save.
+        if self.tracker.is_some() && self.unreadable.is_none() {
+            let ended = self.today;
+            self.publish(ended);
+        }
         self.today = date;
         self.start_input = None;
         self.load_day(now);
@@ -1389,6 +1406,30 @@ mod tests {
         app.team_form.folder = data.parent().unwrap().join("nowhere").display().to_string();
         app.team_action(TeamAction::Check);
         assert!(app.team_form.error.as_deref().is_some_and(|e| e.starts_with("There is no team")));
+        let _ = std::fs::remove_dir_all(data.parent().unwrap());
+    }
+
+    #[test]
+    fn a_new_date_publishes_the_day_before_whole() {
+        let today = Local::now().date_naive();
+        let yesterday = today - chrono::Duration::days(1);
+        let (data, shared) = in_a_team("rollover-publish", today - chrono::Duration::days(30));
+        let mut app = App::open(Some(store::Store::new(&data)), yesterday, hm(10, 0));
+        app.tracker = Some(Tracker::start_day(hm(9, 0), vec![], Settings::default()));
+        app.save_if_changed();
+        // Its team copy left at 10:00, as if published during the day.
+        let s = store::Store::new(&data);
+        let who = oee_store::publish::Publisher::new("test");
+        oee_store::publish::publish_day(&s, yesterday, yesterday, hm(10, 0), Settings::default(), &who);
+        let file = shared.join("members/ana-1/days").join(format!("{yesterday}.json"));
+        let points = |f: &std::path::Path| -> u64 {
+            let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(f).unwrap()).unwrap();
+            v["inputs"]["work_points"].as_u64().unwrap()
+        };
+        let part = points(&file);
+
+        app.roll_over_if_new_day(today, hm(8, 0));
+        assert!(points(&file) > part, "still {part} points");
         let _ = std::fs::remove_dir_all(data.parent().unwrap());
     }
 
