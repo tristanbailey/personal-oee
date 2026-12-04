@@ -15,6 +15,7 @@
 //! and a file that can't be read yet (an online-only placeholder) is reported
 //! as not here yet, never as an empty day.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -219,6 +220,13 @@ pub trait TeamChannel {
     fn withdraw(&self, member: &MemberId, date: NaiveDate) -> io::Result<bool>;
     /// Every readable summary dated `from..=to`, oldest first.
     fn fetch(&self, from: NaiveDate, to: NaiveDate) -> io::Result<Fetched>;
+    /// One member's summary for one date, reading only that file (T-14).
+    /// `Ok(None)` when there isn't one; an error when it's there but can't be
+    /// read yet (for example still syncing).
+    fn fetch_day(&self, member: &MemberId, date: NaiveDate) -> io::Result<Option<TeamDaySummary>>;
+    /// Each member's latest published date, from what is there without
+    /// reading any day (T-11). Members with nothing published are left out.
+    fn last_published(&self) -> io::Result<BTreeMap<MemberId, NaiveDate>>;
 }
 
 /// A team in a shared folder (option C).
@@ -255,6 +263,11 @@ impl FolderChannel {
 
     fn member_dir(&self, member: &MemberId) -> PathBuf {
         self.root.join("members").join(member.as_str())
+    }
+
+    /// Where a member's `member.json` is kept.
+    pub fn member_file(&self, member: &MemberId) -> PathBuf {
+        self.member_dir(member).join("member.json")
     }
 
     fn day_path(&self, member: &MemberId, date: NaiveDate) -> PathBuf {
@@ -314,7 +327,7 @@ impl TeamChannel for FolderChannel {
     }
 
     fn save_member(&self, member: &MemberInfo) -> io::Result<()> {
-        write_json(&self.member_dir(&member.id).join("member.json"), member)
+        write_json(&self.member_file(&member.id), member)
     }
 
     fn publish(&self, summary: &TeamDaySummary) -> io::Result<()> {
@@ -353,6 +366,25 @@ impl TeamChannel for FolderChannel {
         }
         out.summaries.sort_by(|a, b| (a.date, &a.member).cmp(&(b.date, &b.member)));
         out.not_ready.sort();
+        Ok(out)
+    }
+
+    fn fetch_day(&self, member: &MemberId, date: NaiveDate) -> io::Result<Option<TeamDaySummary>> {
+        // A summary filed under the wrong member or date is ignored, as in `fetch`.
+        Ok(read_json::<TeamDaySummary>(&self.day_path(member, date))?.filter(|s| &s.member == member && s.date == date))
+    }
+
+    fn last_published(&self) -> io::Result<BTreeMap<MemberId, NaiveDate>> {
+        let mut out = BTreeMap::new();
+        for id in self.member_ids()? {
+            let Ok(dir) = fs::read_dir(self.member_dir(&id).join("days")) else {
+                continue;
+            };
+            let last = dir.flatten().filter_map(|e| e.file_name().to_str().and_then(day_file_date)).max();
+            if let Some(d) = last {
+                out.insert(id, d);
+            }
+        }
         Ok(out)
     }
 }
@@ -465,6 +497,25 @@ mod tests {
         let got = ch.fetch(date(1), date(31)).unwrap();
         assert_eq!(got.summaries.iter().map(|s| s.date).collect::<Vec<_>>(), [date(4)]);
         assert_eq!(got.not_ready, [days.join("2027-01-07.json")]);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn last_published_comes_from_file_names_without_opening_them() {
+        // T-11: the Team tab asks this every few seconds, so no file is read.
+        let dir = temp("last");
+        let ch = FolderChannel::create(&dir, &TeamConfig::new(team_id(), "Team A", date(4), 20, 20)).unwrap();
+        ch.publish(&summary("ana-1", 4, 15)).unwrap();
+        ch.publish(&summary("ana-1", 6, 15)).unwrap();
+        ch.publish(&summary("ben-1", 5, 15)).unwrap();
+        let days = dir.join("members/ana-1/days");
+        // Not downloaded yet, so unreadable: it is still there, so it counts.
+        fs::write(days.join("2027-01-09.json"), b"").unwrap();
+        fs::write(days.join("2027-01-20 (Ben's conflicted copy).json"), b"{}").unwrap();
+        fs::create_dir_all(dir.join("members/cai-1")).unwrap();
+        let last = ch.last_published().unwrap();
+        let get = |m: &str| last.get(&MemberId::new(m).unwrap()).copied();
+        assert_eq!((get("ana-1"), get("ben-1"), get("cai-1")), (Some(date(9)), Some(date(5)), None));
         let _ = fs::remove_dir_all(dir);
     }
 

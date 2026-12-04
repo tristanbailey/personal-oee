@@ -137,7 +137,7 @@ pub struct ToggleButton {
 pub fn toggle_button(mode: Mode) -> ToggleButton {
     match mode {
         Mode::Work => ToggleButton {
-            label: "Start downtime",
+            label: "Stop work",
             tone: Tone::Red,
             action: Some(ToggleAction::ToggleDowntime),
         },
@@ -277,7 +277,7 @@ mod tests {
         assert_eq!(
             (b.label, b.tone, b.action),
             (
-                "Start downtime",
+                "Stop work",
                 Tone::Red,
                 Some(ToggleAction::ToggleDowntime)
             )

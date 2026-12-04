@@ -4,9 +4,8 @@
 //! [`TeamDaySummary`] into the team folder, raising the revision only when the
 //! totals change. A day is published only when:
 //!
-//! - it belongs to a team (`teams.json`),
-//! - the person is still in that team today (after a move the old team's copy
-//!   is frozen),
+//! - it belongs to a team (`teams.json`): days up to and including the last
+//!   day of a membership stay with that team after a move or leave (T-Q12),
 //! - it is inside the team's edit window (older days are locked for the team),
 //! - its cycle time is the team's on that date.
 //!
@@ -18,19 +17,19 @@ use std::collections::BTreeSet;
 use std::io;
 
 use chrono::NaiveDate;
-use oee_core::{Settings, Tracker, RULES_VERSION};
+use oee_core::{Settings, TeamId, Tracker, RULES_VERSION};
 use serde::{Deserialize, Serialize};
 
 use crate::membership::Memberships;
 use crate::store::{read_json, write_json, Store};
-use crate::team::{FolderChannel, SavedInputs, TeamChannel, TeamDaySummary};
+use crate::team::{FolderChannel, SavedInputs, TeamChannel, TeamConfig, TeamDaySummary, TeamSetting};
 
 /// What happened to a day's team copy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Published {
     /// The day doesn't belong to a team.
     NoTeam,
-    /// Nothing is saved for the day (a holiday): nothing to publish.
+    /// Nothing is saved for the day (a day off): nothing to publish.
     NoDay,
     /// The day was deleted, so its team copy was taken out too.
     Withdrawn { team_name: String },
@@ -39,8 +38,6 @@ pub enum Published {
     Published { team_name: String, revision: u32 },
     /// Older than the team's edit window: the team copy stays as it was.
     Locked { team_name: String, age_days: i64, window_days: u32 },
-    /// The person has moved on from that team: its copy is frozen.
-    Frozen { team_name: String },
     /// Scored with a cycle time the team doesn't use on that date.
     WrongCycle { team_name: String, day: u32, team: u32 },
     /// The team folder couldn't be reached; the date is in the outbox.
@@ -59,9 +56,6 @@ impl Published {
             Published::Locked { team_name, age_days, window_days } => format!(
                 "{date} is {age_days} days old, outside {team_name}'s {window_days}-day edit window: saved here, but the team copy is locked."
             ),
-            Published::Frozen { team_name } => {
-                format!("You've moved on from {team_name}, so its copy of {date} is frozen. Saved here only.")
-            }
             Published::WrongCycle { team_name, day, team } => format!(
                 "{date} uses {day}-minute blocks but {team_name} uses {team}, so it wasn't published."
             ),
@@ -80,7 +74,6 @@ impl Published {
             Published::Unchanged { .. } => "unchanged",
             Published::Published { .. } => "published",
             Published::Locked { .. } => "locked",
-            Published::Frozen { .. } => "frozen",
             Published::WrongCycle { .. } => "wrong_cycle",
             Published::Queued { .. } => "queued",
         }
@@ -121,17 +114,93 @@ pub fn local_time_zone() -> String {
 }
 
 /// The settings a day on `date` should start with: the team's cycle time and
-/// target when the date belongs to a team whose folder can be read, otherwise
-/// `local` (which took the team's values on joining).
+/// target when the date belongs to a team, otherwise `local` (which took the
+/// team's values on joining). See [`team_settings_for`].
 pub fn settings_for(store: &Store, date: NaiveDate, local: Settings) -> Settings {
-    let Ok(ms) = store.load_memberships() else { return local };
-    let Some(m) = ms.on(date) else { return local };
+    team_settings_for(store, date, local).0
+}
+
+/// Where [`team_settings_for`] got the cycle time and target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TeamSettingsSource {
+    /// The date isn't in a team: the person's own.
+    NoTeam,
+    /// Read from the team folder just now.
+    Team,
+    /// The folder couldn't be read: the team's as last read on this machine (T-13).
+    Kept { team_name: String },
+    /// The folder couldn't be read and never has been here: the person's own.
+    Unread { team_name: String, why: String },
+}
+
+impl TeamSettingsSource {
+    /// A `(code, message)` to tell the person, when the team folder wasn't read.
+    pub fn notice(&self) -> Option<(&'static str, String)> {
+        match self {
+            TeamSettingsSource::NoTeam | TeamSettingsSource::Team => None,
+            TeamSettingsSource::Kept { team_name } => Some((
+                "team_settings_kept",
+                format!("Couldn't read {team_name}'s folder, so the day uses {team_name}'s cycle time and target as last read on this computer."),
+            )),
+            TeamSettingsSource::Unread { team_name, why } => Some((
+                "team_settings_unread",
+                format!(
+                    "Couldn't read {team_name}'s folder ({why}), so the day uses your own cycle time and target. If they differ from {team_name}'s, the day won't count for the team."
+                ),
+            )),
+        }
+    }
+}
+
+/// The settings a day on `date` should start with, and where they came from.
+/// When the team folder can't be read (not synced yet, say), the team's
+/// settings as last read on this machine (`team_settings.json`) are used, so
+/// a change the team made isn't missed (T-13).
+pub fn team_settings_for(store: &Store, date: NaiveDate, local: Settings) -> (Settings, TeamSettingsSource) {
+    let Ok(ms) = store.load_memberships() else { return (local, TeamSettingsSource::NoTeam) };
+    let Some(m) = ms.on(date) else { return (local, TeamSettingsSource::NoTeam) };
+    let with = |cfg: &TeamConfig| {
+        let s = cfg.setting_on(date);
+        Settings { cycle_minutes: s.cycle_minutes, base_target: s.base_target, ..local }
+    };
     match FolderChannel::new(&m.folder).team() {
         Ok(cfg) => {
-            let s = cfg.setting_on(date);
-            Settings { cycle_minutes: s.cycle_minutes, base_target: s.base_target, ..local }
+            remember_team_settings(store, &cfg);
+            (with(&cfg), TeamSettingsSource::Team)
         }
-        Err(_) => local,
+        Err(e) => match known_team_settings(store).teams.remove(&m.team) {
+            Some(settings) if !settings.is_empty() => {
+                let cfg = TeamConfig { id: m.team.clone(), name: m.team_name.clone(), settings, edit_window_days: 0 };
+                (with(&cfg), TeamSettingsSource::Kept { team_name: m.team_name.clone() })
+            }
+            _ => (local, TeamSettingsSource::Unread { team_name: m.team_name.clone(), why: e.to_string() }),
+        },
+    }
+}
+
+/// `team_settings.json`: each team's cycle time and target history, as last
+/// read from its folder on this machine (T-13).
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct KnownTeamSettings {
+    #[serde(default)]
+    teams: std::collections::BTreeMap<TeamId, Vec<TeamSetting>>,
+}
+
+fn known_team_settings_path(store: &Store) -> std::path::PathBuf {
+    store.root().join("team_settings.json")
+}
+
+fn known_team_settings(store: &Store) -> KnownTeamSettings {
+    read_json(&known_team_settings_path(store)).ok().flatten().unwrap_or_default()
+}
+
+/// Keep `cfg`'s settings for when its folder can't be read. Written only when
+/// they changed; a failure is ignored (the next read tries again).
+pub fn remember_team_settings(store: &Store, cfg: &TeamConfig) {
+    let mut known = known_team_settings(store);
+    if known.teams.get(&cfg.id) != Some(&cfg.settings) {
+        known.teams.insert(cfg.id.clone(), cfg.settings.clone());
+        let _ = write_json(&known_team_settings_path(store), &known);
     }
 }
 
@@ -200,10 +269,10 @@ pub fn publish_day(store: &Store, date: NaiveDate, today: NaiveDate, now: u32, l
 fn try_publish(store: &Store, date: NaiveDate, today: NaiveDate, now: u32, local: Settings, who: &Publisher) -> Published {
     let ms: Memberships = store.load_memberships().unwrap_or_default();
     let Some(m) = ms.on(date) else { return Published::NoTeam };
+    // T-Q12: a day is published to the team whose membership covers it, even
+    // after a move or leave, until the team's edit window locks it. Days after
+    // the last day aren't covered, so they publish nothing (NoTeam above).
     let team_name = m.team_name.clone();
-    if ms.on(today).map(|c| &c.team) != Some(&m.team) {
-        return Published::Frozen { team_name };
-    }
     // An unreadable day file is left alone: never publish or withdraw a guess.
     let Ok(record) = store.load_day(date) else { return Published::NoDay };
     let ch = FolderChannel::new(&m.folder);
@@ -211,6 +280,8 @@ fn try_publish(store: &Store, date: NaiveDate, today: NaiveDate, now: u32, local
         Ok(c) => c,
         Err(e) => return Published::Queued { team_name, reason: e.to_string() },
     };
+    // T-13: kept for days started while the folder can't be read.
+    remember_team_settings(store, &cfg);
     let age_days = (today - date).num_days();
     if age_days > i64::from(cfg.edit_window_days) {
         return Published::Locked { team_name, age_days, window_days: cfg.edit_window_days };
@@ -235,14 +306,12 @@ fn try_publish(store: &Store, date: NaiveDate, today: NaiveDate, now: u32, local
     let cycle = record.cycle_minutes;
     let tracker = Tracker::resume(record, Settings { cycle_minutes: cycle, ..local }, minute_for(date, today, now));
     let inputs = SavedInputs::from(tracker.inputs_at(minute_for(date, today, now)));
-    let existing = match ch.fetch(date, date) {
-        Ok(f) => {
-            if !f.not_ready.is_empty() {
-                return Published::Queued { team_name, reason: "the day's team file isn't readable yet".into() };
-            }
-            f.summaries.into_iter().find(|s| s.member == m.member)
-        }
-        Err(e) => return Published::Queued { team_name, reason: e.to_string() },
+    // T-14: only the person's own file for the date; a teammate's file that
+    // hasn't synced yet doesn't hold this day back.
+    let existing = match ch.fetch_day(&m.member, date) {
+        Ok(s) => s,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(_) => return Published::Queued { team_name, reason: "your team file for the day isn't readable yet".into() },
     };
     let mut summary = TeamDaySummary {
         team: m.team.clone(),
@@ -275,6 +344,38 @@ pub fn flush_outbox(store: &Store, today: NaiveDate, now: u32, local: Settings, 
         .collect()
 }
 
+/// Saved days from the oldest still inside an edit window up to `today`:
+/// the widest window among the person's teams, since `publish_day` locks
+/// each day by its own team's.
+fn recent_days(store: &Store, ms: &Memberships, today: NaiveDate) -> Vec<NaiveDate> {
+    let window = ms
+        .entries
+        .iter()
+        .filter_map(|m| FolderChannel::new(&m.folder).team().ok())
+        .map(|c| c.edit_window_days)
+        .max()
+        .unwrap_or(crate::team::DEFAULT_EDIT_WINDOW_DAYS);
+    let oldest = today - chrono::Duration::days(i64::from(window));
+    store.list_days().into_iter().filter(|d| (oldest..=today).contains(d)).collect()
+}
+
+/// T-15: publish every saved day before `today` still inside its edit
+/// window, with its whole-day totals. Puts right a day whose team copy was
+/// left part-way (the app quit or the Mac slept before the day ended); days
+/// already up to date come back `Unchanged` and write nothing. Run when the
+/// app starts.
+pub fn publish_recent(store: &Store, today: NaiveDate, now: u32, local: Settings, who: &Publisher) -> Vec<(NaiveDate, Published)> {
+    let ms: Memberships = store.load_memberships().unwrap_or_default();
+    if ms.entries.is_empty() {
+        return Vec::new();
+    }
+    recent_days(store, &ms, today)
+        .into_iter()
+        .filter(|d| *d < today)
+        .map(|d| (d, publish_day(store, d, today, now, local, who)))
+        .collect()
+}
+
 /// T-07: when the scoring rules have gone up since the last run, republish
 /// every saved day still inside its team's edit window, so recent team figures
 /// all use the new rules. Older days keep their summaries (the team report
@@ -288,19 +389,8 @@ pub fn republish_for_rules(store: &Store, today: NaiveDate, now: u32, local: Set
         // Not in a team: nothing to republish, and nothing to remember.
         return Vec::new();
     }
-    // The widest edit window among the teams; publish_day locks each day by its own team's.
-    let window = ms
-        .entries
-        .iter()
-        .filter_map(|m| FolderChannel::new(&m.folder).team().ok())
-        .map(|c| c.edit_window_days)
-        .max()
-        .unwrap_or(crate::team::DEFAULT_EDIT_WINDOW_DAYS);
-    let oldest = today - chrono::Duration::days(i64::from(window));
-    let done: Vec<(NaiveDate, Published)> = store
-        .list_days()
+    let done: Vec<(NaiveDate, Published)> = recent_days(store, &ms, today)
         .into_iter()
-        .filter(|d| (oldest..=today).contains(d))
         .map(|d| (d, publish_day(store, d, today, now, local, who)))
         .collect();
     // Days that couldn't be reached sit in the outbox and are retried under
@@ -351,7 +441,7 @@ mod tests {
         ch.save_member(&MemberInfo { id: member.clone(), name: "Ana".into(), joined: date(4), left: None }).unwrap();
         let mut ms = Memberships::default();
         ms.join(
-            Membership { team, team_name: "Team A".into(), member, name: "Ana".into(), folder: shared.clone(), from: date(4), to: None, replaces: None },
+            Membership { team, team_name: "Team A".into(), member, name: "Ana".into(), folder: shared.clone(), from: date(4), to: None, replaces: None, settings_before: None },
             date(4),
         )
         .unwrap();
@@ -412,16 +502,36 @@ mod tests {
     }
 
     #[test]
-    fn no_team_no_day_and_a_frozen_team_publish_nothing() {
-        let s = setup("frozen");
+    fn after_leaving_days_up_to_the_last_day_still_publish_and_later_days_do_not() {
+        let s = setup("left");
         assert_eq!(publish_day(&s.store, date(3), date(5), 0, Settings::default(), &who()), Published::NoTeam);
         assert_eq!(publish_day(&s.store, date(5), date(5), 0, Settings::default(), &who()), Published::NoDay);
-        s.store.save_day(date(5), &worked_day()).unwrap();
+        s.store.save_day(date(6), &worked_day()).unwrap();
+        s.store.save_day(date(7), &worked_day()).unwrap();
         let mut ms = s.store.load_memberships().unwrap();
-        ms.leave(date(7)).unwrap();
+        ms.leave(date(7), date(6)).unwrap(); // last day the 6th
         s.store.save_memberships(&ms).unwrap();
-        assert_eq!(publish_day(&s.store, date(5), date(8), 0, Settings::default(), &who()).code(), "frozen");
-        assert_eq!(team_copy(&s, 5), None);
+        // T-Q12: the last day is still the team's inside the edit window.
+        assert_eq!(publish_day(&s.store, date(6), date(8), 0, Settings::default(), &who()).code(), "published");
+        assert!(team_copy(&s, 6).is_some());
+        assert_eq!(publish_day(&s.store, date(7), date(8), 0, Settings::default(), &who()), Published::NoTeam);
+        assert_eq!(team_copy(&s, 7), None);
+    }
+
+    #[test]
+    fn a_day_left_part_published_is_put_right_by_publish_recent() {
+        let s = setup("recent");
+        s.store.save_day(date(5), &worked_day()).unwrap();
+        s.store.save_day(date(6), &worked_day()).unwrap();
+        // The app quit at 11:00 on the 5th and the 6th was published whole.
+        publish_day(&s.store, date(5), date(5), hm(11, 0), Settings::default(), &who());
+        publish_day(&s.store, date(6), date(7), 0, Settings::default(), &who());
+        let part = team_copy(&s, 5).unwrap();
+        let done = publish_recent(&s.store, date(7), hm(9, 0), Settings::default(), &who());
+        assert_eq!(done.iter().map(|(d, p)| (*d, p.code())).collect::<Vec<_>>(), [(date(5), "published"), (date(6), "unchanged")]);
+        let whole = team_copy(&s, 5).unwrap();
+        assert!(whole.inputs.work_points > part.inputs.work_points);
+        assert_eq!(whole.revision, part.revision + 1);
     }
 
     #[test]
@@ -465,6 +575,25 @@ mod tests {
             assert_eq!(publish_day(&s.store, date(5), date(5), hm(18, 0), Settings::default(), &who()).code(), "published");
             std::fs::remove_file(s.shared.join("members/ana-1/days/2027-01-05.json")).unwrap();
         }
+    }
+
+    #[test]
+    fn a_teammates_unsynced_file_does_not_hold_the_day_back_but_your_own_does() {
+        let s = setup("unsynced");
+        s.store.save_day(date(5), &worked_day()).unwrap();
+        publish_day(&s.store, date(5), date(5), hm(12, 0), Settings::default(), &who());
+        // Ben's file for the same date is half-synced.
+        let ben = s.shared.join("members/ben-1/days");
+        std::fs::create_dir_all(&ben).unwrap();
+        std::fs::write(ben.join("2027-01-05.json"), b"{\"team\": \"team-a\", \"memb").unwrap();
+        let p = publish_day(&s.store, date(5), date(5), hm(15, 0), Settings::default(), &who());
+        assert_eq!(p, Published::Published { team_name: "Team A".into(), revision: 2 });
+        assert!(queued(&s.store).is_empty());
+        // Ana's own file unreadable: the day waits in the outbox.
+        std::fs::write(s.shared.join("members/ana-1/days/2027-01-05.json"), b"{bad").unwrap();
+        let p = publish_day(&s.store, date(5), date(5), hm(16, 0), Settings::default(), &who());
+        assert_eq!(p.code(), "queued");
+        assert_eq!(queued(&s.store), [date(5)]);
     }
 
     #[test]
@@ -518,6 +647,56 @@ mod tests {
         assert!(queued(&s.store).is_empty());
         assert!(!s.store.root().join("outbox.json").exists());
         assert!(team_copy(&s, 5).is_some());
+    }
+
+    #[test]
+    fn when_the_team_folder_cant_be_read_the_last_team_settings_read_are_used_and_said() {
+        // T-13: the team moves to 40-minute blocks from the 12th.
+        let s = setup("kept");
+        let ch = FolderChannel::new(&s.shared);
+        let mut cfg = ch.team().unwrap();
+        cfg.set_from(date(12), 40, 10);
+        ch.save_team(&cfg).unwrap();
+        let local = Settings::default();
+        // Read once while the folder is there (the 11th's Start day, or any publish).
+        assert_eq!(team_settings_for(&s.store, date(11), local).1, TeamSettingsSource::Team);
+
+        // On the 12th the folder hasn't synced yet.
+        let away = s.base.join("Dropbox-away");
+        std::fs::rename(&s.shared, &away).unwrap();
+        let (got, source) = team_settings_for(&s.store, date(12), local);
+        assert_eq!((got.cycle_minutes, got.base_target), (40, 10));
+        assert_eq!(source, TeamSettingsSource::Kept { team_name: "Team A".into() });
+        let (code, msg) = source.notice().unwrap();
+        assert_eq!(code, "team_settings_kept");
+        assert!(msg.contains("Team A"), "{msg}");
+
+        // Never read on this machine: the person's own, and it says the day may not count.
+        std::fs::remove_file(s.store.root().join("team_settings.json")).unwrap();
+        let (got, source) = team_settings_for(&s.store, date(12), local);
+        assert_eq!(got, local);
+        assert!(matches!(source, TeamSettingsSource::Unread { .. }));
+        assert_eq!(source.notice().unwrap().0, "team_settings_unread");
+
+        // Not in a team, or read fine: nothing to say.
+        assert_eq!(team_settings_for(&s.store, date(1), local).1.notice(), None);
+        std::fs::rename(&away, &s.shared).unwrap();
+        assert_eq!(team_settings_for(&s.store, date(12), local).1.notice(), None);
+    }
+
+    #[test]
+    fn publishing_keeps_the_team_settings_up_to_date() {
+        // T-13: the app publishes every minute, so a change made by a teammate is kept
+        // even if Start day never ran while the folder was there.
+        let s = setup("kept-publish");
+        s.store.save_day(date(5), &worked_day()).unwrap();
+        let ch = FolderChannel::new(&s.shared);
+        let mut cfg = ch.team().unwrap();
+        cfg.set_from(date(12), 40, 10);
+        ch.save_team(&cfg).unwrap();
+        publish_day(&s.store, date(5), date(5), hm(12, 0), Settings::default(), &who());
+        std::fs::rename(&s.shared, s.base.join("Dropbox-away")).unwrap();
+        assert_eq!(settings_for(&s.store, date(12), Settings::default()).cycle_minutes, 40);
     }
 
     #[test]

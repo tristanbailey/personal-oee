@@ -16,7 +16,7 @@ use crate::{
 pub struct ExportDay {
     /// ISO date, e.g. "2026-10-26".
     pub date: String,
-    /// `None` for a holiday: nothing logged.
+    /// `None` for a day off: nothing logged.
     pub record: Option<DayRecord>,
     /// Count only time and blocks finished by this minute. Use the record's
     /// end for a finished day, and "now" for today (add a running stop to the
@@ -69,7 +69,7 @@ pub fn days_csv(days: &[ExportDay], settings: &Settings) -> String {
         let inputs = d.record.as_ref().map(|r| r.inputs_until(settings, d.until));
         let result = day_result(inputs.as_ref());
         let status = match result.status {
-            DayStatus::Holiday => "holiday",
+            DayStatus::DayOff => "day_off",
             DayStatus::ZeroWork => "zero_work",
             DayStatus::Worked => "worked",
         };
@@ -135,7 +135,7 @@ pub fn blocks_csv(days: &[ExportDay], _settings: &Settings) -> String {
 /// a range can be pasted straight in. Minutes are counted minutes (Change Over
 /// at half a cycle, FR-015). Total downtime is the five loss columns added up;
 /// Planned Non-Productive (breaks and meetings) is its own column and isn't
-/// added in. Cycle time is each day's own (D-61). A holiday is a row of zeros.
+/// added in. Cycle time is each day's own (D-61). A day off is a row of zeros.
 pub fn totals_csv(days: &[ExportDay], settings: &Settings) -> String {
     let mut out = format!(
         "Start Date,Week num,Total downtime,Total shift,Planned Non-Productive,System down,\

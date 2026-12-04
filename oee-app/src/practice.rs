@@ -56,7 +56,7 @@ pub fn show(ui: &mut eframe::egui::Ui, practice: &mut Practice, now: u32) {
             practice.reset();
         }
         ui.label(
-            RichText::new(format!("+{} min → {:02}:{:02}", practice.offset, now / 60, now % 60))
+            RichText::new(format!("+{} min › {:02}:{:02}", practice.offset, now / 60, now % 60))
                 .small()
                 .color(p.ink)
                 .background_color(p.change_soft),

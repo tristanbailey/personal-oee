@@ -158,7 +158,7 @@ pub struct Skipped<'a, D> {
 /// Pooled figures for a set of member-days.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TeamTotals {
-    /// Member-days that counted. Holidays are never published, so never counted.
+    /// Member-days that counted. Days off are never published, so never counted.
     pub member_days: usize,
     /// Different members among them.
     pub members: usize,

@@ -115,12 +115,17 @@ fn team_err(what: &str, e: impl std::fmt::Display) -> CliError {
 fn move_err(e: MoveFailure) -> CliError {
     match e {
         MoveFailure::Rule(r @ MoveError::NotInATeam) => CliError::new(Exit::Rule, "not_in_a_team", r.to_string()),
+        MoveFailure::Rule(r @ MoveError::MovePending { .. }) => {
+            CliError::new(Exit::Rule, "move_pending", r.to_string()).hint("Cancel it with `team cancel-move`, then try again.")
+        }
         MoveFailure::Rule(r) => CliError::new(Exit::Rule, "cant_join", r.to_string()),
         MoveFailure::SettingsDontFit(_) => CliError::new(Exit::Rule, "team_settings_dont_fit", e.to_string())
             .hint("Change your start and finish times with `settings set`, then try again."),
         MoveFailure::TeamExists(_) => CliError::new(Exit::Rule, "team_exists", e.to_string()).hint("Use `team join --folder …` to join it."),
         MoveFailure::Team(what, err) => team_err(&what, err),
         MoveFailure::Data(what, err) => data_err(&what, err),
+        MoveFailure::NotPutBack(..) => CliError::new(Exit::Data, "team_change_incomplete", e.to_string())
+            .hint("Put the files listed back by hand, or run `team status` to see where things stand."),
     }
 }
 
@@ -247,12 +252,14 @@ fn leave(ctx: &Context) -> Result<Reply, CliError> {
 fn cancel_move(ctx: &Context) -> Result<Reply, CliError> {
     let o = open(ctx, true)?;
     let saved = !ctx.dry_run;
-    let (dropped, reopened) = moves::cancel_move(&o.store, ctx.now.date, saved)
+    let c = moves::cancel_move(&o.store, ctx.now.date, saved)
         .map_err(move_err)?
         .ok_or_else(|| CliError::new(Exit::NotFound, "no_pending_move", "There is no move waiting to start."))?;
     Ok(json!({
-        "cancelled": membership_json(&dropped),
-        "staying_in": reopened.as_ref().map(membership_json),
+        "cancelled": membership_json(&c.dropped),
+        "staying_in": c.reopened.as_ref().map(membership_json),
+        // T-12: the cycle time and target put back, or null when they don't change.
+        "settings": c.settings.map(|s| json!({ "cycle_minutes": s.core.cycle_minutes, "target": s.core.base_target })),
         "saved": saved,
     })
     .into())

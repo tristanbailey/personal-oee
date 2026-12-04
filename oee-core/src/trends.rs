@@ -9,7 +9,7 @@ use crate::week::week_report;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WeekPoint<K> {
     pub week: K,
-    /// Days that counted (holidays excluded).
+    /// Days that counted (days off excluded).
     pub days_counted: usize,
     pub metrics: Metrics,
 }
@@ -17,7 +17,7 @@ pub struct WeekPoint<K> {
 /// One pooled result per week, oldest first.
 ///
 /// `days` is each day's week key (for example its Monday) with its totals, or
-/// `None` for a holiday. Weeks pool as in FR-051; a week with no counted days
+/// `None` for a day off. Weeks pool as in FR-051; a week with no counted days
 /// is left out, not given a 0 (FR-052, FR-053). `metrics.over_capacity` marks
 /// a week whose pooled Efficiency is over 100%.
 pub fn weekly_series<K, I>(days: I) -> Vec<WeekPoint<K>>

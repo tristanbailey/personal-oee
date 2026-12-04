@@ -24,7 +24,7 @@ What the app does:
 
 ## Versions
 
-The current version is in `Cargo.toml`. After each completed change to code the patch number goes up by 0.0.1 (`scripts/bump-version.sh`); changes with no new code, such as docs, don't change it; the owner decides when a bigger release is made (PRD NFR-003).
+The current version is in `Cargo.toml`. After each completed change to code the patch number goes up by 0.0.1 (`scripts/bump-version.sh`); changes with no new code, such as docs, don't change it; the commit that raises it is tagged `v<version>` (for example `v1.1.9`); the owner decides when a bigger release is made (PRD NFR-003).
 
 ## Build and run
 
@@ -94,7 +94,7 @@ The tests in `oee-core/tests/appendix_a.rs` check the engine against the Week 4 
 oee-core/     pure logic, no I/O
   src/rules.rs      defaults, lost-block counting, daily target
   src/category.rs   the five lost-time categories, loss minutes
-  src/metrics.rs    daily Availability, Efficiency, Quality, OEE; holiday and zero-work days
+  src/metrics.rs    daily Availability, Efficiency, Quality, OEE; day-off and zero-work days
   src/week.rs       pooled weekly report, over-capacity list
   src/goal.rs       weekly OEE goal and streak
   src/trends.rs     weekly series for the Trends tab

@@ -12,11 +12,11 @@ use crate::weekly::week_start;
 pub const SCENARIOS: &[(&str, &str)] = &[
     ("empty", "No saved days at all"),
     ("week4", "PRD Appendix A, Week 4, rebuilt from whole blocks (not the exact 58.4%; see docs)"),
-    ("holiday-week", "Wednesday has no record (a holiday); the other weekdays are normal days"),
+    ("day-off-week", "Wednesday has no record (a day off); the other weekdays are normal days. `holiday-week` is its old name and still works"),
     ("zero-work-day", "Monday has time logged but no Work (a 0% day); Tuesday is normal"),
     ("over-capacity", "Monday is a 12-hour day of all Work (120% Efficiency); Tuesday is normal"),
     ("uncategorised-day", "Monday is unfinished with three lost blocks waiting for a category"),
-    ("example-week", "A realistic week: lunch and a meeting from the calendar, lost time with notes, Rework, a holiday, a long day and a short one"),
+    ("example-week", "A realistic week: lunch and a meeting from the calendar, lost time with notes, Rework, a day off, a long day and a short one"),
     ("streak-3", "Three weeks in a row over the default 85% goal, the last being the chosen week"),
 ];
 
@@ -46,7 +46,8 @@ pub fn build(scenario: &str, date: NaiveDate) -> Option<Seed> {
                 days.push((at(i as i64), day(hm(9, 0), hm(17, 40), *planned, lost, *rework, true)));
             }
         }
-        "holiday-week" => {
+        // `holiday-week` is the name before T-20, kept so old scripts still work.
+        "day-off-week" | "holiday-week" => {
             for i in [0, 1, 3, 4] {
                 days.push((at(i), normal()));
             }
@@ -87,7 +88,7 @@ pub fn build(scenario: &str, date: NaiveDate) -> Option<Seed> {
                 Edit::Rework(hm(11, 40), "Fixing the export"),
                 Edit::Lost(hm(16, 20), Idle, ""),
             ])));
-            // Wednesday is a holiday: no record.
+            // Wednesday is a day off: no record.
             days.push((at(3), example_day(hm(9, 0), hm(19, 0), vec![lunch()], &[
                 Edit::Lost(hm(10, 20), ChangeOver, ""),
                 Edit::Rework(hm(15, 0), "Late fix before the release"),
@@ -222,7 +223,7 @@ mod tests {
     fn the_example_week_is_varied_and_healthy() {
         let seed = build("example-week", d(4)).unwrap();
         let dates: Vec<_> = seed.days.iter().map(|(date, _)| *date).collect();
-        assert_eq!(dates, vec![d(2), d(3), d(5), d(6)], "Wednesday is a holiday");
+        assert_eq!(dates, vec![d(2), d(3), d(5), d(6)], "Wednesday is a day off");
         assert_eq!(seed.calendar.windows_for(Weekday::Tue).len(), 2);
         let s = Settings::default();
         let inputs: Vec<_> = seed.days.iter().map(|(_, r)| r.inputs(&s)).collect();
@@ -234,8 +235,9 @@ mod tests {
     }
 
     #[test]
-    fn the_holiday_week_skips_wednesday() {
-        let seed = build("holiday-week", d(4)).unwrap();
+    fn the_day_off_week_skips_wednesday_under_either_name() {
+        assert_eq!(build("holiday-week", d(4)).unwrap().days.len(), 4);
+        let seed = build("day-off-week", d(4)).unwrap();
         assert_eq!(seed.days.len(), 4);
         assert!(!seed.days.iter().any(|(date, _)| *date == d(4)));
     }

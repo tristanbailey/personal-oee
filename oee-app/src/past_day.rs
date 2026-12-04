@@ -17,7 +17,7 @@ pub fn title(date: NaiveDate) -> String {
 }
 
 pub fn missing_text(date: NaiveDate) -> String {
-    format!("Nothing logged on {}. It counts as a holiday.", title(date))
+    format!("Nothing logged on {}. It counts as a day off.", title(date))
 }
 
 /// Uncategorised blocks left on a finished day, with Finish day (FR-026, FR-027).
@@ -65,11 +65,11 @@ impl PastDay {
     }
 }
 
-/// Draw the view. Returns true if "← Back to today" was pressed.
+/// Draw the view. Returns true if "‹ Back to today" was pressed.
 pub fn show(ctx: &egui::Context, ui: &mut egui::Ui, day: &mut PastDay, settings: &Settings) -> bool {
     let mut back = false;
     ui.horizontal(|ui| {
-        if ui.button("← Back to today").clicked() {
+        if ui.button("‹ Back to today").clicked() {
             back = true;
         }
         ui.heading(title(day.date));
@@ -157,7 +157,7 @@ mod tests {
         assert_eq!(title(d()), "Tue 20 Oct");
         assert_eq!(
             missing_text(d()),
-            "Nothing logged on Tue 20 Oct. It counts as a holiday."
+            "Nothing logged on Tue 20 Oct. It counts as a day off."
         );
     }
 

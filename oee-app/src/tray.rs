@@ -47,7 +47,7 @@ pub fn tray_state(tracker: Option<&Tracker>, now: u32) -> TrayState {
     let idle = |lamp| TrayState {
         lamp,
         title: String::new(),
-        toggle_label: "Start downtime",
+        toggle_label: "Stop work",
         toggle_enabled: false,
     };
     let Some(t) = tracker else {
@@ -59,14 +59,14 @@ pub fn tray_state(tracker: Option<&Tracker>, now: u32) -> TrayState {
             TrayState {
                 lamp: Lamp::Green,
                 title: format!("{}m", t.record.cycle_minutes - into % t.record.cycle_minutes),
-                toggle_label: "Start downtime",
+                toggle_label: "Stop work",
                 toggle_enabled: true,
             }
         }
         Mode::Downtime { since } => TrayState {
             lamp: Lamp::Red,
             title: format!("{}m", now.saturating_sub(since)),
-            toggle_label: "Stop downtime",
+            toggle_label: "Back to work",
             toggle_enabled: true,
         },
         Mode::Planned { until, .. } => TrayState {
@@ -222,7 +222,7 @@ fn app_menu(ids: &mut AppIds) -> Result<(Menu, CheckMenuItem), String> {
 impl Tray {
     /// Must be called on the main thread, once the event loop is running.
     pub fn new(ctx: egui::Context) -> Result<Tray, String> {
-        let toggle = MenuItem::new("Start downtime", false, None);
+        let toggle = MenuItem::new("Stop work", false, None);
         let open = MenuItem::new("Open window", true, None);
         let quit = MenuItem::new("Quit Personal OEE", true, None);
         let menu = Menu::new();
@@ -342,7 +342,7 @@ mod tests {
         let s = tray_state(Some(&tracker()), hm(11, 8));
         assert_eq!(s.lamp, Lamp::Green);
         assert_eq!(s.title, "12m");
-        assert_eq!((s.toggle_label, s.toggle_enabled), ("Start downtime", true));
+        assert_eq!((s.toggle_label, s.toggle_enabled), ("Stop work", true));
         assert_eq!(tray_state(Some(&tracker()), hm(9, 0)).title, "20m");
     }
 
@@ -352,7 +352,7 @@ mod tests {
         t.toggle_downtime(hm(10, 5));
         let s = tray_state(Some(&t), hm(10, 12));
         assert_eq!((s.lamp, s.title.as_str()), (Lamp::Red, "7m"));
-        assert_eq!((s.toggle_label, s.toggle_enabled), ("Stop downtime", true));
+        assert_eq!((s.toggle_label, s.toggle_enabled), ("Back to work", true));
     }
 
     #[test]

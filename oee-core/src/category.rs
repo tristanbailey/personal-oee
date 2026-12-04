@@ -24,7 +24,7 @@ impl LostCategory {
         Self::Wait,
     ];
 
-    /// Downtime minutes one block of this category counts for in Availability.
+    /// Lost minutes one block of this category counts for in Availability (FR-044).
     /// FR-015: Change Over counts as half a block (10 minutes at the default
     /// 20), though it displays as a whole block.
     pub fn downtime_minutes(self, cycle: u32) -> u32 {

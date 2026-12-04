@@ -25,7 +25,7 @@ _How Overall Equipment Effectiveness is applied to personal work._
 
 | Factor | Personal definition | How it's measured |
 |---|---|---|
-| Availability | Share of planned time not lost to downtime | See FR-044 |
+| Availability | Share of planned time not lost | See FR-044 |
 | Performance (Efficiency) | Work points against a daily target | Work points ÷ Target (default 20) (FR-046 to FR-048) |
 | Quality | Work not lost to errors | (Work − 0.5 × Rework) ÷ Work (FR-049) |
 
@@ -50,30 +50,30 @@ _Grouped by area. IDs stay stable so they can map to app features later._
 - **FR-006** — Optional extension: extra time can be added after 17:40.
 - **FR-006a** — Early-start and extension time is **added to the day's total available time**.
 
-### 5.2 Categories & Downtime
+### 5.2 Categories & Lost Time
 - **FR-007** — Each completed block is tagged with a **work category**.
 - **FR-008** — The default category is **Work**. Every other category is a type of **lost time**.
 - **FR-009** — Lost time falls into one of five **fixed** categories:
 
 | Lost-time category | Description | OEE factor |
 |---|---|---|
-| System Down | The computer or system isn't accessible, or work isn't possible. Also the default for uncategorised downtime (FR-026) | Availability |
-| Change Over | A slight loss of time from context switching between tasks. Counts as ½ downtime, 10 min (FR-015) | Availability |
+| System Down | The computer or system isn't accessible, or work isn't possible. Also the default for uncategorised lost time (FR-026) | Availability |
+| Change Over | A slight loss of time from context switching between tasks. Counts as ½ a lost block, 10 min (FR-015) | Availability |
 | Idle | Doing a non-work task, or taking an unscheduled break | Availability |
 | Management | Managing others, or in an unplanned meeting to discuss work rather than do it | Availability |
 | Wait | Waiting for other people or a dependency to be ready | Availability |
 
-_All lost time is a time loss (FR-023), so every category reduces Availability through Downtime minutes (FR-044)._
+_All lost time is a time loss (FR-023), so every category reduces Availability through Lost minutes (FR-044)._
 
 - **FR-024** — The category list is **fixed** and can't be edited by the user.
 - **FR-025** — Each block can have free-text **notes**.
-- **FR-011** — A **keyboard shortcut** starts downtime. The same or a second shortcut stops downtime and returns to Work.
+- **FR-011** — A **keyboard shortcut** starts a **stop**: from then on the time is lost. The same or a second shortcut ends the stop and returns to Work.
 - **FR-011a** — The shortcut is **global**: it works across the whole computer, even when the app isn't in focus.
-- **FR-012** — Downtime blocks are **categorised later**. There is no prompt at the moment downtime starts.
-- **FR-013** — Downtime is always recorded in whole 20-minute blocks, even if the start-to-stop period is shorter.
-- **FR-014** — **5-minute leeway:** downtime of 5 minutes or less is ignored, and the block counts as Work.
-- **FR-015** — **Change Over** blocks count as only **10 minutes of downtime (½ value)**, but still display as a 20-minute block.
-- **FR-016** — Downtime that crosses the boundary between two 20-minute cycles counts as **1 lost block**, not 2.
+- **FR-012** — Lost blocks are **categorised later**. There is no prompt at the moment a stop starts.
+- **FR-013** — Lost time is always recorded in whole 20-minute blocks, even if the start-to-stop period is shorter.
+- **FR-014** — **5-minute leeway:** a stop of 5 minutes or less is ignored, and the block counts as Work.
+- **FR-015** — **Change Over** blocks count as only **10 minutes of lost time (½ value)**, but still display as a 20-minute block.
+- **FR-016** — A stop that crosses the boundary between two 20-minute cycles counts as **1 lost block**, not 2.
 - **FR-017** — Lost blocks are counted from the **duration** of the stop, not from how many cycles it touches. Every full 20 minutes is 1 block, and a remainder over 5 minutes adds 1 more block.
 
   `lost_blocks = floor(d / 20) + (1 if d mod 20 > 5 else 0)`
@@ -85,8 +85,8 @@ _All lost time is a time loss (FR-023), so every category reduces Availability t
 | 30 min | 2 | Stated |
 | 45 min | 2 | Stated |
 
-- **FR-026** — **Categorisation reminders:** the app prompts the user to categorise downtime blocks at each Planned Downtime and at end of day.
-- **FR-027** — Any downtime block still uncategorised at end of day **defaults to System Down**.
+- **FR-026** — **Categorisation reminders:** the app prompts the user to categorise lost blocks at each Planned Downtime and at end of day.
+- **FR-027** — Any lost block still uncategorised at end of day **defaults to System Down**.
 
 ### 5.3 Scoring
 - **FR-010** — A completed Work block = **1 Work point**.
@@ -95,7 +95,7 @@ _All lost time is a time loss (FR-023), so every category reduces Availability t
 - **FR-020** — Each mark counts as **1 rework** in tallies and reports.
 - **FR-021** — In the Quality calculation, each rework counts as **×0.5, half a loss**.
 - **FR-022** — Points are tallied in **separate columns**: a Work block scores **1 Work point**, and a Rework mark scores **1 Rework point** in its own column.
-- **FR-023** — Downtime blocks score **no points**, including Change Over. All downtime is purely a **time loss**.
+- **FR-023** — Lost blocks score **no points**, including Change Over. All lost time is purely a **time loss**.
 
 - **FR-049** — **Quality formula (confirmed):**
 
@@ -107,14 +107,14 @@ _All lost time is a time loss (FR-023), so every category reduces Availability t
 
 - **FR-044** — **Availability formula:**
 
-  `Availability = (Day minutes − Planned Downtime minutes − Downtime minutes) / (Day minutes − Planned Downtime minutes)`
+  `Availability = (Day minutes − Planned Downtime minutes − Lost minutes) / (Day minutes − Planned Downtime minutes)`
 
   - _Day minutes_ = every minute from day start to finish, including early start and extension (FR-006a).
   - _Planned Downtime minutes_ = breaks and meetings (FR-032).
-  - _Downtime minutes_ = lost blocks × 20, with each Change Over block counting as 10 (FR-015).
+  - _Lost minutes_ = lost blocks × 20, with each Change Over block counting as 10 (FR-015).
   - _Example:_ 520-minute day, 60 min planned, 2 lost blocks (40 min) → (520 − 60 − 40) / (520 − 60) = 420 / 460 = **91.3%**
-- **FR-045** — **Holiday rule:** a day with **nothing logged at all** (the timer never started) counts as a **holiday**. All values show **0**, the maths is **skipped**, and the day is excluded from weekly figures (FR-052).
-- **FR-045a** — **Zero-work day:** a day with time logged but **0 Work points**, such as a full day of System Down, is a **0% working day**, not a holiday. **All values** (Availability, Efficiency, Quality, OEE) show **0**. The day **counts** in weekly figures: its minutes and target are added to the week's totals.
+- **FR-045** — **Day-off rule:** a day with **nothing logged at all** (the timer never started) counts as a **day off**, whatever the reason: a weekend, a holiday, sick leave. All values show **0**, the maths is **skipped**, and the day is excluded from weekly figures (FR-052).
+- **FR-045a** — **Zero-work day:** a day with time logged but **0 Work points**, such as a full day of System Down, is a **0% working day**, not a day off. **All values** (Availability, Efficiency, Quality, OEE) show **0**. The day **counts** in weekly figures: its minutes and target are added to the week's totals.
 - **FR-046** — **Efficiency** (the Performance factor) uses a daily constant: **target Work points per day**, with a default of **20**.
 - **FR-046a** — **Target and cycle time go together.** The target is a number of Work points, and a point is one block, so a change of cycle time usually needs a new target. Next to the target, Settings shows the **most points possible in a normal day**: the whole blocks between the default start and finish (26 at 20 minutes, 13 at 40). A target above that gets a **warning that it can't be reached in a normal day**, but it is **still saved**: the person (or, for a team, the team) decides. Changing the cycle time does not change the target by itself.
 - **FR-047** — On a day with extra time, from an **early start or a late finish**, the target **rises by 1 point per extra 20 minutes**. For example, starting at 08:40 and finishing at 18:20 (+60 min) gives a target of 23.
@@ -133,7 +133,7 @@ _All lost time is a time loss (FR-023), so every category reduces Availability t
 - **FR-033** — During Planned Downtime the timer **keeps running** in 20-minute blocks, and those blocks are **auto-tagged** as Planned Downtime.
 - **FR-034** — The weekly calendar **repeats every 7 days**.
 - **FR-035** — Calendar entries are **entered by hand** in this version.
-- **FR-036** — When a Planned Downtime period starts, the app **auto-switches** to Planned Downtime, ending any unplanned downtime in progress.
+- **FR-036** — When a Planned Downtime period starts, the app **auto-switches** to Planned Downtime, ending any stop in progress.
 - **FR-037** — When Planned Downtime ends, the app **returns to Work**.
 - **FR-038** — Planned Downtime is **counted in whole 20-minute blocks**. Any block a planned window touches is planned, and planned minutes are those blocks × 20. For example, on a 09:00 start a 09:30–10:00 meeting covers the 09:20 and 09:40 blocks, so it counts as **40 minutes**. Running downtime ends at the start of the first planned block (FR-036).
 
@@ -142,12 +142,12 @@ _All lost time is a time loss (FR-023), so every category reduces Availability t
 - **FR-041** — **Weekly trends** report: OEE and its factors over time.
 - **FR-042** — **Loss breakdown** report: lost time by category, plus Rework counts.
 - **FR-043** — **Over-capacity** report: lists every flagged day (FR-048) so it can be reviewed and corrected, for example by recategorising blocks.
-- **FR-051** — **Weekly figures are pooled, not averaged.** Minutes and points from all non-holiday days are added together, then the formulas are applied once:
-  - Weekly Availability uses the summed Day, Planned Downtime and Downtime minutes.
+- **FR-051** — **Weekly figures are pooled, not averaged.** Minutes and points from every day except days off are added together, then the formulas are applied once:
+  - Weekly Availability uses the summed Day, Planned Downtime and Lost minutes.
   - Weekly Efficiency = summed Work points ÷ summed daily targets.
   - Weekly Quality uses the summed Work and Rework points.
-- **FR-052** — **Holidays are excluded** from weekly figures, so the week simply has one day fewer.
-- **FR-053** — If **every day** in the week is a holiday, all weekly values are **0**.
+- **FR-052** — **Days off are excluded** from weekly figures, so the week simply has one day fewer.
+- **FR-053** — If **every day** in the week is a day off, all weekly values are **0**.
 - **FR-054** — **Weekly OEE goal.** The user sets a weekly OEE goal in Settings (default **85%**) or turns it off. The week's pooled OEE (FR-051) is compared with it at the one decimal shown, so 79.96% reads as 80.0% and meets an 80% goal.
   - **Met** — pooled OEE is at or above the goal.
   - **On track** — not met yet, the week is still in progress (it contains today), and pooled OEE is within 5 percentage points of the goal.
@@ -162,15 +162,15 @@ _Speed, privacy, offline use, platforms._
 
 - **NFR-001** — Desktop application written in **Rust**.
 - **NFR-002** — Must register a **system-wide keyboard shortcut** (FR-011a).
-- **NFR-003** — **Versioning.** The version lives in the workspace `Cargo.toml` (shown by `office-oee version`) and in the app bundle (`scripts/bundle.sh`). After each future task or change to code is completed, **raise the patch number by 0.0.1** (1.0.0 → 1.0.1 → 1.0.2) in the same commit; `scripts/bump-version.sh` does it. Code means anything that changes the built app or CLI (Rust source, dependencies, the bundle script). A change with no new code, such as docs or plans, leaves the version as it is. A minor or major release (1.1.0, 2.0.0) is decided by the owner and is never made automatically. The saved-file format (`data_format`) has its own number and changes only when the file layout does.
+- **NFR-003** — **Versioning.** The version lives in the workspace `Cargo.toml` (shown by `office-oee version`) and in the app bundle (`scripts/bundle.sh`). After each future task or change to code is completed, **raise the patch number by 0.0.1** (1.0.0 → 1.0.1 → 1.0.2) in the same commit; `scripts/bump-version.sh` does it. Code means anything that changes the built app or CLI (Rust source, dependencies, the bundle script). A change with no new code, such as docs or plans, leaves the version as it is. A minor or major release (1.1.0, 2.0.0) is decided by the owner and is never made automatically. The commit that raises the version is tagged in git with it, prefixed `v`: version 1.1.9 is tag `v1.1.9`. The saved-file format (`data_format`) has its own number and changes only when the file layout does.
 
 ## 7. Data Model (draft)
 _Entities and key fields._
 
-- **Day** — date, start time, finish time (default 09:00–17:40), early-start / extension minutes, total available time, target Work points (default 20), holiday flag, over-capacity flag
+- **Day** — date, start time, finish time (default 09:00–17:40), early-start / extension minutes, total available time, target Work points (default 20), day-off flag, over-capacity flag
 - **Block** — day, start time, length (20 min), category, Work points, Rework (yes/no, Work blocks only), notes, auto-tagged flag
 - **Category** — fixed list. Work · Lost time (System Down, Change Over, Idle, Management, Wait) · Planned Downtime (break, meeting)
-- **Downtime Event** — start, stop, duration → resulting lost blocks (FR-017)
+- **Stop** — start, end, duration → resulting lost blocks (FR-017)
 - **Planned Downtime** — weekday, start, end, type (break / meeting); repeats weekly
 
 ## 8. Out of Scope (this version)
@@ -184,9 +184,9 @@ _Entities and key fields._
 
 **Implementation notes (engine v0.1)**
 - Lost blocks from a stop are placed on the blocks the stop overlaps most; ties go to the earlier block.
-- The downtime shortcut is ignored during Planned Downtime and after the day ends.
-- Downtime still running at the finish time is closed at the finish time.
-- If the computer sleeps through a planned window, the rules still apply: running downtime ends at the window start, and the app returns to Work afterwards.
+- The stop shortcut is ignored during Planned Downtime and after the day ends.
+- A stop still running at the finish time is closed at the finish time.
+- If the computer sleeps through a planned window, the rules still apply: a running stop ends at the window start, and the app returns to Work afterwards.
 - A leftover part-block at the end of a day that isn't a multiple of 20 minutes counts in day minutes but isn't a block.
 
 **Resolved**
@@ -194,16 +194,16 @@ _Entities and key fields._
 - Q34: A shorter day drops the target by 1 per 20 minutes missed (FR-047a).
 - Q32: Test data uses a 520-min day; "down time" is Planned Downtime; Change Over already halved (Appendix A).
 - Q8: Lost-time categories defined; all reduce Availability (FR-009).
-- Q25: Change Over counts as 10 minutes of downtime (FR-015).
-- Q31: A day with time logged but 0 Work points is a 0% working day. Only a day with nothing logged is a holiday (FR-045, FR-045a).
+- Q25: Change Over counts as 10 minutes of lost time (FR-015).
+- Q31: A day with time logged but 0 Work points is a 0% working day. Only a day with nothing logged is a day off (FR-045, FR-045a).
 - Q20: Performance = Efficiency against a daily target of Work points (FR-046).
-- Q21: The downtime shortcut is global (FR-011a, NFR-002).
-- Q24: Holidays are excluded; weekly figures are pooled from summed minutes and points (FR-051 to FR-053).
+- Q21: The stop shortcut is global (FR-011a, NFR-002).
+- Q24: Days off are excluded; weekly figures are pooled from summed minutes and points (FR-051 to FR-053).
 - Q28: Early start and late finish both raise the target (FR-047).
 - Q29: Over 100% sets an over-capacity flag with its own review report (FR-048, FR-043).
 - Q1: Blocks are fixed at 20 minutes (FR-002).
 - Q2: No breaks between cycles (FR-003a).
-- Q3: Work scores 1, Rework scores 1 in a separate column, downtime scores nothing (FR-022, FR-023).
+- Q3: Work scores 1, Rework scores 1 in a separate column, lost time scores nothing (FR-022, FR-023).
 - Q5: Default day extended to 17:40, giving 26 whole blocks (FR-004).
 - Q6: Extra time adds to the day's available time (FR-006a).
 - Q7: Breaks and meetings are removed from available time (FR-032).
@@ -211,12 +211,12 @@ _Entities and key fields._
 - Q10: Calendar repeats every 7 days (FR-034).
 - Q11: Timer keeps running and auto-tags Planned Downtime blocks (FR-033).
 - Q12: Categories are fixed; every block can have notes (FR-024, FR-025).
-- Q13 / Q17: Downtime of 5 minutes or less is ignored and counts as Work (FR-014).
-- Q14: Downtime crossing a cycle boundary counts as 1 block (FR-016).
+- Q13 / Q17: A stop of 5 minutes or less is ignored and counts as Work (FR-014).
+- Q14: A stop crossing a cycle boundary counts as 1 block (FR-016).
 - Q15: Change Over scores nothing (FR-023).
 - Q16: 30 min = 2 blocks, 45 min = 2 blocks (FR-017).
 - Q19: A Rework block scores 1 Work and 1 Rework (FR-022).
-- Q22: Planned Downtime auto-switches over any running downtime (FR-036).
+- Q22: Planned Downtime auto-switches over any running stop (FR-036).
 - Q23: After Planned Downtime, the app returns to Work (FR-037).
 - Q27: Target is 20 by default, plus 1 per 20 minutes of extended time (FR-047).
 - Q4 / Q18: All OEE maths defined (FR-044, FR-048, FR-049, FR-050).
@@ -227,7 +227,7 @@ _Entities and key fields._
 _Sample week supplied by Tristan. Results calculated with FR-044, FR-048, FR-049, FR-050 and FR-051. Intended as the first set of unit tests._
 
 **Data notes (confirmed):**
-- The "Planned" column is **Planned Downtime** (breaks and meetings). The five category columns add up to unplanned downtime.
+- The "Planned" column is **Planned Downtime** (breaks and meetings). The five category columns add up to lost time.
 - Category values are **counted minutes**, so Change Over is already halved (10 min each, FR-015).
 - Day length is **520 min** (09:00–17:40, FR-004), and the target is **20** each day.
 
@@ -243,7 +243,7 @@ _Sample week supplied by Tristan. Results calculated with FR-044, FR-048, FR-049
 
 **Expected output**
 
-| Date | Downtime min | Planned run time | Availability | Efficiency | Quality | OEE |
+| Date | Lost min | Planned run time | Availability | Efficiency | Quality | OEE |
 |---|---|---|---|---|---|---|
 | Jan 20 | 100 | 370 | 73.0% | 70.0% | 100.0% | 51.1% |
 | Jan 21 | 120 | 410 | 70.7% | 55.0% | 95.5% | 37.1% |
@@ -252,7 +252,7 @@ _Sample week supplied by Tristan. Results calculated with FR-044, FR-048, FR-049
 | Jan 24 | 90 | 430 | 79.1% | 80.0% | 100.0% | 63.3% |
 | **Week 4 (pooled)** | **400** | **2050** | **80.5%** | **74.0%** | **98.0%** | **58.4%** |
 
-_Weekly totals: 2,600 day min, 550 planned, 400 downtime, 74 points against a target of 100, 3 rework._
+_Weekly totals: 2,600 day min, 550 planned, 400 lost, 74 points against a target of 100, 3 rework._
 
 ## 11. Changelog
 - 2026-10-25 — Skeleton created
@@ -280,3 +280,6 @@ _Weekly totals: 2,600 day min, 550 planned, 400 downtime, 74 points against a ta
 - 2026-11-01 — Versioning rule: patch version +0.0.1 after each completed change; the owner decides bigger releases (NFR-003)
 - 2026-12-03 — Target set together with the cycle time; Settings shows the most points possible and warns, without refusing, when the target is above it (FR-046a)
 - 2026-12-03 — Versioning rule: only changes to code raise the patch version; docs-only changes don't (NFR-003)
+- 2026-12-03 — Versioning rule: each commit that raises the version is tagged `v<version>`, for example `v1.1.9` (NFR-003)
+- 2026-12-04 — "Day off" replaces "holiday" for a day with nothing logged, whatever the reason (FR-045, FR-051 to FR-053; GLOSSARY.md). The rule itself is unchanged
+- 2026-12-04 — "Lost time" and "stop" replace "downtime" for unplanned time lost; "downtime" is kept only in Planned Downtime (FR-011 to FR-016, FR-023, FR-026, FR-027, FR-036, FR-044; GLOSSARY.md). Availability's "Downtime minutes" is now "Lost minutes". Nothing is scored differently

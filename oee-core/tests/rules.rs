@@ -108,13 +108,13 @@ fn over_capacity_flag() {
 }
 
 #[test]
-fn holiday_and_zero_work_days() {
+fn day_off_and_zero_work_days() {
     // FR-045: nothing logged.
-    let holiday = day_result(None);
-    assert_eq!(holiday.status, DayStatus::Holiday);
-    assert_eq!(holiday.metrics, Metrics::ZERO);
+    let day_off = day_result(None);
+    assert_eq!(day_off.status, DayStatus::DayOff);
+    assert_eq!(day_off.metrics, Metrics::ZERO);
 
-    // FR-045a: a full day of System Down is a 0% day, not a holiday.
+    // FR-045a: a full day of System Down is a 0% day, not a day off.
     let down = DayInputs {
         day_minutes: 520,
         planned_minutes: 60,
@@ -140,13 +140,13 @@ fn normal_day() -> DayInputs {
 }
 
 #[test]
-fn week_excludes_holidays() {
-    // FR-052: one holiday means the week simply has one day fewer.
+fn week_excludes_days_off() {
+    // FR-052: one day off means the week simply has one day fewer.
     let d = normal_day();
-    let with_holiday = week_report([Some(&d), Some(&d), None, Some(&d), Some(&d)]);
+    let with_day_off = week_report([Some(&d), Some(&d), None, Some(&d), Some(&d)]);
     let four_days = week_report([Some(&d), Some(&d), Some(&d), Some(&d)]);
-    assert_eq!(with_holiday.days_counted, 4);
-    assert_eq!(with_holiday, four_days);
+    assert_eq!(with_day_off.days_counted, 4);
+    assert_eq!(with_day_off, four_days);
 }
 
 #[test]
@@ -166,7 +166,7 @@ fn week_counts_zero_work_days() {
 }
 
 #[test]
-fn week_of_holidays_is_zero() {
+fn week_of_days_off_is_zero() {
     // FR-053.
     let w = week_report([None, None, None, None, None]);
     assert_eq!(w.days_counted, 0);

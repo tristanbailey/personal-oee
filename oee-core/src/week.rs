@@ -4,7 +4,7 @@ use crate::metrics::{DayInputs, DayResult, Metrics};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WeekReport {
-    /// Days that counted (holidays excluded).
+    /// Days that counted (days off excluded).
     pub days_counted: usize,
     /// Pooled minutes and points; `totals.losses` is the weekly loss breakdown.
     pub totals: DayInputs,
@@ -14,8 +14,8 @@ pub struct WeekReport {
 /// Weekly report from each day of the week (`None` = nothing logged).
 ///
 /// - FR-051: minutes and points are summed, then the formulas applied once.
-/// - FR-052: holidays are left out.
-/// - FR-053: a week of only holidays is all zeros.
+/// - FR-052: days off are left out.
+/// - FR-053: a week of only days off is all zeros.
 pub fn week_report<'a, I>(days: I) -> WeekReport
 where
     I: IntoIterator<Item = Option<&'a DayInputs>>,

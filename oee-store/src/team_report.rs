@@ -142,7 +142,7 @@ impl TeamReport {
     /// A row per member, then the pooled team row. Percentages to one decimal place.
     pub fn csv(&self) -> String {
         let mut out = String::from(
-            "Member,Days,Day minutes,Planned minutes,Downtime minutes,System down,Change over,Idle,Management,Wait,Points,Target,Rework,Availability %,Efficiency %,Quality %,OEE %\r\n",
+            "Member,Days,Day minutes,Planned minutes,Lost minutes,System down,Change over,Idle,Management,Wait,Points,Target,Rework,Availability %,Efficiency %,Quality %,OEE %\r\n",
         );
         for m in &self.members {
             let label = if m.former { format!("{} (former)", m.name) } else { m.name.clone() };

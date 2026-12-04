@@ -83,6 +83,31 @@ fn create_then_join_shares_one_team_and_join_adopts_its_cycle_time_and_target() 
 }
 
 #[test]
+fn leaving_or_joining_with_a_move_waiting_is_refused() {
+    let s = Sandbox::new("leave-pending");
+    let (a, b, c) = (s.shared("team-a"), s.shared("team-b"), s.shared("team-c"));
+    s.ok("ana", MON, &["team", "create", "--folder", &a, "--name", "Team A", "--as", "Ana"]);
+    s.ok("ben", MON, &["team", "create", "--folder", &b, "--name", "Team B", "--as", "Ben"]);
+    s.ok("cai", MON, &["team", "create", "--folder", &c, "--name", "Team C", "--as", "Cai"]);
+    s.ok("ana", "2027-01-04T09:00", &["day", "start"]);
+    s.ok("ana", "2027-01-04T15:00", &["team", "join", "--folder", &b, "--as", "Ana"]);
+    let teams_before = std::fs::read_to_string(s.root.join("ana/teams.json")).unwrap();
+
+    let v = s.err("ana", "2027-01-04T15:10", &["team", "leave"], 4, "move_pending");
+    assert!(v["error"]["message"].as_str().unwrap().contains("Team B"));
+    s.err("ana", "2027-01-04T15:10", &["team", "join", "--folder", &c, "--as", "Ana"], 4, "move_pending");
+    assert_eq!(std::fs::read_to_string(s.root.join("ana/teams.json")).unwrap(), teams_before);
+    // Team B's folder doesn't show Ana as having left.
+    let st = s.ok("ben", "2027-01-04T15:10", &["team", "status"]);
+    assert!(st["result"]["members"].as_array().unwrap().iter().all(|m| m["left"].is_null()), "{}", st["result"]["members"]);
+
+    // Cancel the move, then leave Team A.
+    s.ok("ana", "2027-01-04T15:20", &["team", "cancel-move"]);
+    let v = s.ok("ana", "2027-01-04T15:30", &["team", "leave"]);
+    assert_eq!((v["result"]["team_name"].as_str(), v["result"]["last_day"].as_str()), (Some("Team A"), Some("2027-01-04")));
+}
+
+#[test]
 fn joining_after_starting_the_day_counts_from_tomorrow() {
     let s = Sandbox::new("started");
     let a = s.shared("team-a");
@@ -123,6 +148,70 @@ fn cancelling_a_join_made_after_leaving_does_not_rejoin_the_old_team() {
     let st = &s.ok("ana", "2027-01-07T08:00", &["team", "status"])["result"];
     let ben = st["members"].as_array().unwrap().iter().find(|m| m["name"] == "Ben").unwrap();
     assert_eq!((ben["left"].as_str(), ben["former"].as_bool()), (Some("2027-01-06"), Some(true)));
+}
+
+#[test]
+fn cancelling_a_move_puts_back_your_own_or_the_staying_teams_cycle_time_and_target() {
+    // T-12. Team A uses 40-minute blocks and a target of 10; Ben's own settings are 26 and 15.
+    let s = Sandbox::new("cancel-settings");
+    let (a, b) = (s.shared("team-a"), s.shared("team-b"));
+    s.ok("ana", MON, &["settings", "set", "--cycle", "40", "--target", "10"]);
+    s.ok("ana", MON, &["team", "create", "--folder", &a, "--name", "Team A", "--as", "Ana"]);
+    s.ok("ben", MON, &["settings", "set", "--cycle", "26", "--target", "15"]);
+    let mine = |when: &str| {
+        let r = s.ok("ben", when, &["settings", "get"])["result"].clone();
+        (r["cycle_minutes"].as_u64().unwrap(), r["target"].as_u64().unwrap())
+    };
+
+    // A first join, after starting the day: waits for tomorrow, but takes Team A's settings now.
+    s.ok("ben", "2027-01-04T09:00", &["day", "start"]);
+    s.ok("ben", "2027-01-04T10:00", &["team", "join", "--folder", &a, "--as", "Ben"]);
+    assert_eq!(mine("2027-01-04T10:00"), (40, 10));
+    // Cancelled: no team stays, so Ben's own settings come back. A dry run says so and changes nothing.
+    let v = s.ok("ben", "2027-01-04T11:00", &["--dry-run", "team", "cancel-move"]);
+    assert_eq!((v["result"]["settings"]["cycle_minutes"].as_u64(), v["result"]["settings"]["target"].as_u64()), (Some(26), Some(15)));
+    assert_eq!(mine("2027-01-04T11:00"), (40, 10));
+    s.ok("ben", "2027-01-04T11:00", &["team", "cancel-move"]);
+    assert_eq!(mine("2027-01-04T11:00"), (26, 15));
+
+    // In Team B (20-minute blocks, target 18), a move to Team A cancelled: Team B's settings come back.
+    s.ok("eli", MON, &["settings", "set", "--cycle", "20", "--target", "18"]);
+    s.ok("eli", MON, &["team", "create", "--folder", &b, "--name", "Team B", "--as", "Eli"]);
+    s.ok("ben", "2027-01-05T08:00", &["team", "join", "--folder", &b, "--as", "Ben"]);
+    s.ok("ben", "2027-01-05T09:00", &["day", "start"]);
+    s.ok("ben", "2027-01-05T10:00", &["team", "join", "--folder", &a, "--as", "Ben"]);
+    assert_eq!(mine("2027-01-05T10:00"), (40, 10));
+    s.ok("ben", "2027-01-05T11:00", &["team", "cancel-move"]);
+    assert_eq!(mine("2027-01-05T11:00"), (20, 18));
+}
+
+#[test]
+fn a_day_started_before_the_team_folder_syncs_uses_the_team_settings_last_read() {
+    // T-13. Team A moves to 40-minute blocks from Tuesday; on Tuesday morning Ben's
+    // copy of the folder isn't there yet.
+    let s = Sandbox::new("kept-settings");
+    let a = s.shared("team-a");
+    s.ok("ana", MON, &["team", "create", "--folder", &a, "--name", "Team A", "--as", "Ana"]);
+    s.ok("ben", MON, &["team", "join", "--folder", &a, "--as", "Ben"]);
+    s.ok("ana", "2027-01-04T08:30", &["team", "set", "--cycle", "40", "--target", "10"]);
+    let v = s.ok("ben", "2027-01-04T09:00", &["day", "start"]);
+    assert!(v["notices"].as_array().unwrap().iter().all(|n| !n["code"].as_str().unwrap_or("").starts_with("team_settings")));
+
+    let away = s.root.join("Dropbox-away");
+    std::fs::rename(s.root.join("Dropbox"), &away).unwrap();
+    let v = s.ok("ben", "2027-01-05T09:00", &["day", "start"]);
+    let notice = v["notices"].as_array().unwrap().iter().find(|n| n["code"] == "team_settings_kept").cloned();
+    assert!(notice.is_some(), "{}", v["notices"]);
+    let day: Value = serde_json::from_slice(&std::fs::read(s.root.join("ben/days/2027-01-05.json")).unwrap()).unwrap();
+    assert_eq!(day["cycle_minutes"], 40);
+
+    // Back, the day publishes to the team.
+    std::fs::rename(&away, s.root.join("Dropbox")).unwrap();
+    let blocks = s.ok("ben", "2027-01-05T10:00", &["block", "list"]);
+    let first = blocks["result"]["blocks"][0]["start"].as_str().unwrap().to_string();
+    let v = s.ok("ben", "2027-01-05T10:00", &["block", "note", "--block", &first, "--note", "synced"]);
+    let team = v["notices"].as_array().unwrap().iter().find(|n| n["type"] == "team").cloned().unwrap();
+    assert_eq!(team["code"], "published", "{team}");
 }
 
 #[test]
@@ -343,7 +432,7 @@ fn recorded_team(s: &Sandbox, who: &str, date: &str) -> Value {
 }
 
 #[test]
-fn moving_team_at_15_00_after_starting_keeps_today_with_the_old_team() {
+fn moving_team_at_15_00_after_starting_keeps_today_and_earlier_with_the_old_team() {
     let s = Sandbox::new("move-late");
     let (a, b) = (s.shared("team-a"), s.shared("team-b"));
     s.ok("ana", MON, &["team", "create", "--folder", &a, "--name", "Team A", "--as", "Ana"]);
@@ -365,11 +454,14 @@ fn moving_team_at_15_00_after_starting_keeps_today_with_the_old_team() {
     assert_eq!(team_notice(&v)["code"], "published");
     assert!(team_day(&s, "team-b", "ana-", "2027-01-05").is_some());
 
-    // Editing yesterday afterwards publishes nothing.
+    // T-Q12: editing yesterday afterwards republishes it to Team A, its team,
+    // and never to Team B.
     let before = team_day(&s, "team-a", "ana-", "2027-01-04").unwrap();
     let v = s.ok("ana", "2027-01-05T10:00", &["--date", "2027-01-04", "block", "set-type", "--block", "11:00", "--type", "lost"]);
-    assert_eq!(team_notice(&v)["code"], "frozen");
-    assert_eq!(team_day(&s, "team-a", "ana-", "2027-01-04").unwrap(), before);
+    assert_eq!(team_notice(&v)["code"], "published");
+    let after = team_day(&s, "team-a", "ana-", "2027-01-04").unwrap();
+    assert_eq!(after["revision"].as_u64(), before["revision"].as_u64().map(|r| r + 1));
+    assert!(team_day(&s, "team-b", "ana-", "2027-01-04").is_none());
 }
 
 #[test]
@@ -386,10 +478,17 @@ fn moving_team_at_08_00_before_starting_makes_today_count_for_the_new_team() {
     assert_eq!(recorded_team(&s, "ana", "2027-01-05"), "team-b");
     assert!(team_day(&s, "team-b", "ana-", "2027-01-05").is_some());
 
-    let before = team_day(&s, "team-a", "ana-", "2027-01-04").unwrap();
+    // Yesterday is still Team A's (T-Q12); Team B never gets it.
     let v = s.ok("ana", "2027-01-05T10:00", &["--date", "2027-01-04", "block", "set-type", "--block", "11:00", "--type", "lost"]);
-    assert_eq!(team_notice(&v)["code"], "frozen");
-    assert_eq!(team_day(&s, "team-a", "ana-", "2027-01-04").unwrap(), before);
+    assert_eq!(team_notice(&v)["code"], "published");
+    assert!(team_day(&s, "team-b", "ana-", "2027-01-04").is_none());
+    // Leaving Team B from tomorrow: today stays Team B's, tomorrow is no team's.
+    s.ok("ana", "2027-01-05T11:00", &["team", "leave"]);
+    let v = s.ok("ana", "2027-01-05T11:10", &["block", "set-type", "--block", "10:00", "--type", "lost"]);
+    assert_eq!(team_notice(&v)["code"], "published");
+    let v = s.ok("ana", "2027-01-06T09:00", &["day", "start"]);
+    assert_eq!(team_notice(&v), serde_json::Value::Null);
+    assert!(team_day(&s, "team-b", "ana-", "2027-01-06").is_none());
 }
 
 #[test]

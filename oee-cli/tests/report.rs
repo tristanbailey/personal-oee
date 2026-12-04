@@ -81,7 +81,7 @@ fn close(a: &Value, b: f64) {
 }
 
 #[test]
-fn report_day_matches_the_engine_and_a_missing_day_is_a_holiday() {
+fn report_day_matches_the_engine_and_a_missing_day_is_a_day_off() {
     let s = Sandbox::new("day");
     let v = s.ok(&["report", "day", "--date", "2026-10-27"]);
     let want = day_result(Some(&tuesday().inputs(&Settings::default()))).metrics;
@@ -94,7 +94,7 @@ fn report_day_matches_the_engine_and_a_missing_day_is_a_holiday() {
     assert_eq!(v["result"]["inputs"]["rework_points"], 2);
 
     let v = s.ok(&["report", "day", "--date", "2026-10-28"]);
-    assert_eq!(v["result"]["metrics"]["status"], "holiday");
+    assert_eq!(v["result"]["metrics"]["status"], "day-off");
     assert_eq!(v["result"]["metrics"]["oee"], 0.0);
     assert_eq!(v["result"]["inputs"], Value::Null);
 }
@@ -121,7 +121,7 @@ fn report_week_pools_saved_days_exactly_as_the_engine_does() {
     assert_eq!(days.len(), 5);
     assert_eq!(days[0]["weekday"], "Mon");
     assert_eq!(days[0]["points"], "26/20");
-    assert_eq!(days[2]["status"], "holiday");
+    assert_eq!(days[2]["status"], "day-off");
     assert_eq!(days[2]["points"], Value::Null);
     // Both days beat their target of 20 points.
     let flagged: Vec<_> = r["over_capacity_days"].as_array().unwrap().iter().map(|x| x["date"].as_str().unwrap()).collect();
@@ -198,10 +198,10 @@ fn export_returns_csv_text_with_one_row_per_day() {
     let v = s.ok(&["export", "csv", "--from", "2026-10-26", "--to", "2026-10-30", "--stdout", "days"]);
     let csv = v["result"]["csv"].as_str().unwrap();
     let lines: Vec<_> = csv.lines().collect();
-    // Header, two worked days, three holidays.
+    // Header, two worked days, three days off.
     assert_eq!(lines.len(), 6, "{csv}");
     assert!(lines[1].starts_with("2026-10-26"));
-    assert!(lines[3].contains("holiday"));
+    assert!(lines[3].contains("day_off"));
     let blocks = s.ok(&["export", "csv", "--from", "2026-10-26", "--to", "2026-10-26", "--stdout", "blocks"]);
     assert_eq!(blocks["result"]["csv"].as_str().unwrap().lines().count(), 1 + 26);
 }

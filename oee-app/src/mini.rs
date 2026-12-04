@@ -1,6 +1,6 @@
 //! The mini widget (D-57): a small always-on-top window that stays beside
 //! other work. It shows the block countdown, the day as a strip of blocks,
-//! today's OEE, and two buttons: Downtime (the D-17 toggle) and Rework. When
+//! today's OEE, and two buttons: Stop work (the D-17 toggle) and Rework. When
 //! lost blocks wait for a category at Planned Downtime or the end of the day
 //! it offers the five categories (FR-026).
 //!
@@ -155,7 +155,7 @@ pub fn show(ctx: &egui::Context, v: &View) -> Option<Action> {
                 if ui.small_button("Open").on_hover_text("Show the main window").clicked() {
                     action = Some(Action::OpenMain);
                 }
-                if ui.small_button("✕").on_hover_text("Close the widget").clicked() {
+                if ui.small_button("×").on_hover_text("Close the widget").clicked() {
                     action = Some(Action::Close);
                 }
             });
@@ -196,7 +196,7 @@ pub fn show(ctx: &egui::Context, v: &View) -> Option<Action> {
                 if ui.add_enabled(v.toggle.action.is_some(), toggle).clicked() {
                     action = Some(Action::Toggle);
                 }
-                let text = if v.rework_on { "Rework ✓" } else { "Rework" };
+                let text = if v.rework_on { "Rework ✔" } else { "Rework" };
                 let rework = egui::Button::new(RichText::new(text).size(14.0))
                     .min_size(Vec2::new(ui.available_width(), 40.0));
                 if ui.add_enabled(v.rework_target.is_some(), rework).clicked() {
@@ -271,7 +271,7 @@ mod tests {
     fn the_toggle_works_like_the_main_window_and_counts_lost_blocks() {
         let mut t = day();
         t.tick(hm(10, 0));
-        assert_eq!(view(Some(&t), hm(10, 0)).toggle.label, "Start downtime");
+        assert_eq!(view(Some(&t), hm(10, 0)).toggle.label, "Stop work");
         t.toggle_downtime_report(hm(10, 5));
         t.tick(hm(10, 50));
         let v = view(Some(&t), hm(10, 50));

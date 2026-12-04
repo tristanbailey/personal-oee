@@ -1,0 +1,91 @@
+2026-12-04  T-17 done (1.1.13, commit 047875f, tag v1.1.13)
+  A join, move, leave or cancel that fails partway now puts every file back.
+  - oee-store/src/moves.rs: a Journal notes each file before a step changes it
+    (teams.json, settings.json, member.json in either team folder). If a step
+    fails, the files already changed are put back newest first. A file that
+    wasn't there is removed, along with its member folder and an empty members/.
+    The step that failed is skipped, because writes are temp-then-rename.
+  - New step order. Join: new team's member.json, then teams.json, then mark the
+    old team as left, then settings.json. Leave: teams.json, then mark left.
+    Cancel: remove the new member.json, reopen the old team, teams.json, settings.
+  - If a file can't be put back: MoveFailure::NotPutBack lists each file left
+    changed. The CLI reports it as `team_change_incomplete` (documented in CLI_API.md).
+  - FolderChannel::member_file(member) is now public.
+  - Tests: 4 in moves.rs. Read-only folders and an unwritable settings.json
+    force the failures. All workspace tests pass.
+  - Not committed: your own edits to GLOSSARY.md and docs/TEAM_PLAN.md (T-20 to T-26).
+    Only the T-17 line of TEAM_PLAN.md went into the commit.
+  Next: T-18 (publishing off the window's thread).
+
+2026-12-04  T-18 done (1.1.14, commit da2172b, tag v1.1.14)
+  Publishing now runs on a background thread, never on the window's thread.
+  - New oee-app/src/publish_worker.rs: one thread with a job queue. The app sends
+    Day (save, past-day edit, rollover), Recent (once per run, T-15) and Minute
+    (rules republish and outbox, T-07) jobs and never waits on them. take_published()
+    picks up results each frame and shows the same messages as before.
+  - One thread, so jobs run one at a time in order and the app never writes the
+    outbox twice at once. Jobs that pile up while the folder is slow are merged:
+    only the last publish of each date runs.
+  - Jobs still waiting when the app quits are lost. The next run's publish_recent
+    and the minute timer put them right.
+  - Still on the window's thread (not publishing): Start day and the team picker
+    each read team.json once when pressed.
+  - Tests: 2 new worker tests (a hung folder never blocks sending, jobs run one at
+    a time, repeats are merged; no data folder means nothing runs). The 3 app
+    publishing tests now call finish_publishing(). All workspace tests pass.
+  Next: T-19 (clear last_team_message once publishing works again).
+
+2026-12-04  T-19 done (1.1.15, tag v1.1.15)
+  A team message comes back once publishing has worked again.
+  - publish_worker::TeamNotices replaces App::last_team_message. A locked,
+    wrong-cycle or couldn't-reach message is shown once while it repeats.
+  - Published, Unchanged or Withdrawn clears a couldn't-reach message for any
+    date (the folder is back). It clears a locked or wrong-cycle message only for
+    the same date, so today's minute publish doesn't repeat an old locked day's
+    message every minute.
+  - Tests: 2 new in publish_worker.rs. All workspace tests pass.
+  Next: T-20 (glossary: "Day off" for "Holiday").
+
+2026-12-04  T-20 done (1.1.16, tag v1.1.16)
+  "Day off" replaces "Holiday" for a day with nothing logged.
+  - App: the status pill says "Day off", an empty past day says "It counts as a day
+    off", and the Week and Team tabs say "days off left out".
+  - PRD: FR-045 is now the day-off rule (any reason: weekend, holiday, sick leave);
+    FR-045a, FR-051 to FR-053, the data model and the decisions follow, and there is
+    a changelog line. Old changelog entries and finished backlog items are unchanged.
+  - Contract values renamed, not kept, because --text prints the JSON as it is:
+    status `day-off` (was `holiday`), days CSV `day_off`, scenario `day-off-week`
+    (`holiday-week` still accepted). Note in CLI_API.md 5.4.
+  - Code: DayStatus::Holiday and Pill::Holiday are now DayOff; comments updated.
+  - Not changed: web/index.html (the browser prototype) still says Holiday.
+  - Checked: `report week --text` on a copy of examples/week shows
+    `status: day-off`. All workspace tests pass.
+  Next: T-21 ("Lost time" for unplanned time lost).
+
+2026-12-04  T-20 follow-up (no version bump: docs, test names and the prototype only)
+  Checked everything that might still look for "holiday" after the rename.
+  - Nothing reads the CLI's old `holiday` value: no test, script, sim scenario,
+    example or skill, inside or outside the repo. Day files don't store a status.
+  - Renamed test functions that still said holiday (oee-core rules, export and trends
+    tests; an oee-cli report test). Updated examples/README.md line 3 and the finished
+    backlog items that describe the app as it is now (D-34, D-36, D-39, D-51, D-52,
+    D-55, D-59, D-60, C-09).
+  - web/index.html (browser prototype): status `day-off`, pill "Day off", and
+    "days off left out". This replaces the "not changed" note above.
+  - Kept on purpose: the `holiday-week` alias and its tests, the dated PRD changelog,
+    the glossary's Avoid list, and the notes describing the rename.
+
+2026-12-04  T-21 done (1.1.17, tag v1.1.17)
+  "Lost time" for unplanned time lost; "a stop" for the running shortcut;
+  "downtime" only in Planned downtime.
+  - App: "Stop work" / "Back to work" on the button, mini widget and tray (were
+    Start/Stop downtime); "Stopped…" on the current block; "Stop shortcut" in Settings.
+  - CLI: "A stop has been running since …", "No stop is running.", and the command
+    summaries say stop and lost time. Team report CSV column is now `Lost minutes`.
+  - PRD: lost time, lost blocks and stop throughout. Availability uses "Lost minutes"
+    (FR-044). Section 5.2 is now "Categories & Lost Time". Changelog line added.
+  - Kept: command names (`day downtime start/stop`), sim steps, mode kind `downtime`,
+    error codes, JSON keys `downtime_minutes` and `downtime`, and the totals CSV's
+    `Total downtime` (D-60, the owner's spreadsheet). Listed in CLI_API.md 5.1.
+  - Checked the two CLI messages on a throwaway folder. All workspace tests pass.
+  Next: T-22 (team words: move, waiting move, summary).

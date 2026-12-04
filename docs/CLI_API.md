@@ -21,7 +21,7 @@
 |---|---|---|---|
 | G1 | **No library crate for the non-UI app logic.** `Store`, `AppSettings`/`GoalSetting`, `planned_for`, `parse_hhmm`, `build_days`, `resolve` and the week and loss-bar builders live in `oee-app`, a binary crate that also pulls in egui, tray, hotkey and notifications. | `oee-app/src/*.rs` | The CLI can't import them, and copying them would let the CLI and the app drift apart. |
 | G2 | **Data folder is hard-coded** to `~/Library/Application Support/PersonalOEE` (`Store::default_location`). | `store.rs` | Tests would read and write the user's real data. An agent needs a throwaway sandbox. |
-| G3 | **The clock is the system clock.** `now_minutes()` reads `Local::now()`. Only a debug-build "practice" offset exists. | `main.rs`, `practice.rs` | Agents can't test 10:05–10:30 downtime without waiting 25 minutes. Every command needs an explicit `--now`. |
+| G3 | **The clock is the system clock.** `now_minutes()` reads `Local::now()`. Only a debug-build "practice" offset exists. | `main.rs`, `practice.rs` | Agents can't test a 10:05–10:30 stop without waiting 25 minutes. Every command needs an explicit `--now`. |
 | G4 | **The running app doesn't re-read today's file.** It loads at launch and on day roll-over, and writes only when its in-memory JSON differs from `last_saved`. | `main.rs` `load_day`, `save_if_changed` | A CLI edit to today's record while the app is open is silently overwritten by the app's next change. See section 6. |
 | G5 | **`settings.rs` mixes data and UI** (`AppSettings`, `Shortcut::to_hotkey`, `SettingsForm`, egui `show`). | `settings.rs` | The data and validation part must move to the library; the egui and hotkey part stays. |
 | G6 | **Block addressing is by start minute (`u32`).** | `timeline.rs` | The CLI needs a stable, readable form: `HH:MM` within a date. |
@@ -125,16 +125,18 @@ Each row says what the UI does today and which core call backs it, so the CLI ca
 | Command | Does | Backed by | Notes |
 |---|---|---|---|
 | `office-oee day start [--at HH:MM]` | Start the day. Snaps to the 00/20/40 grid, takes today's planned windows from the calendar. | `Tracker::start_day`, `start::planned_for` | D-48, D-49. Refuses (code `day_exists`) if the date already has a record. |
-| `office-oee day status` | Mode, current block, time left in block, since-when for downtime, today's metrics so far. | `Tracker::resume` + `inputs_at` | The "Today" screen as JSON. |
-| `office-oee day toggle` | Downtime ⇄ Work. Returns the stop summary when a stop ends. | `toggle_downtime_report` | Same message data as D-18: `{minutes, lost_blocks}`. Refused during Planned or after the day ends. |
+| `office-oee day status` | Mode, current block, time left in block, since when a stop has been running, today's metrics so far. | `Tracker::resume` + `inputs_at` | The "Today" screen as JSON. |
+| `office-oee day toggle` | Start a stop ⇄ back to Work. Returns the stop summary when a stop ends. | `toggle_downtime_report` | Same message data as D-18: `{minutes, lost_blocks}`. Refused during Planned or after the day ends. |
 | `office-oee day downtime start` / `stop` | Explicit forms of the toggle. Refuse if already in that state. | `toggle_downtime_report` | Safer for agents than a blind toggle. Preferred in scripts. |
 | `office-oee day extend --to HH:MM` | Move the finish later; reopens an ended day. | `extend_to` | FR-006. |
 | `office-oee day trim --from HH:MM` | Remove the blocks before a time; the day starts there. Edits and stops before it are dropped. | `trim_start_to` | Time must be later than the start and on the 20-minute grid. Works on any `--date`. |
 | `office-oee day end` | End the day now. | `end_now` | D-27. |
 | `office-oee day finish` | Finalise: uncategorised lost blocks default to System Down. | `finalise` | FR-027. |
-| `office-oee day show [--date]` | The full record: start, end, planned, downtime events, every block, metrics. | `DayRecord`, `blocks_until`, `day_result` | The past-day view as JSON. |
+| `office-oee day show [--date]` | The full record: start, end, planned, stops, every block, metrics. | `DayRecord`, `blocks_until`, `day_result` | The past-day view as JSON. |
 | `office-oee day list [--from --to]` | Saved dates with status and OEE. | `Store::list_days` | |
 | `office-oee day delete --date D --yes` | Remove a saved day. | `Store` | New (the UI has no delete today). Makes test cleanup easy. |
+
+**Words (T-21):** unplanned time lost is **lost time**, and the running shortcut is **a stop**; "downtime" is kept for Planned downtime (GLOSSARY.md). Messages and command summaries say so. The names an agent matches on are unchanged: the `day downtime start` / `stop` commands, the sim steps `downtime.start` / `downtime.stop`, the mode kind `downtime`, the error codes `already_in_downtime` and `not_in_downtime`, and the JSON keys `downtime_minutes` (lost minutes, FR-044) and `downtime` (the day's stops). The `team report --csv` column is now `Lost minutes` (was `Downtime minutes`); the totals CSV keeps `Total downtime` because it copies the owner's spreadsheet (D-60).
 
 ### 5.2 Blocks (editing)
 
@@ -163,34 +165,38 @@ Category and type names are the kebab-case form of the PRD labels. `office-oee c
 
 ### 5.3a Teams (docs/TEAM_PLAN.md)
 
-A team lives in a shared folder; which team each of your dates belongs to is kept in `teams.json` in your own data folder. After any `day` or `block` write that saves, the day is published to its team and the envelope gets a notice `{"type": "team", "code", "message"}`; `code` is `published`, `unchanged`, `locked` (outside the edit window), `frozen` (you've moved on from that team), `wrong_cycle`, `queued` (the folder couldn't be reached; retried on the next save), `withdrawn` (the day was deleted, so its team copy was taken out; inside the edit window only) or `no_day`. Days with no team get no notice. `day start` on a team day uses the team's cycle time and target for that date. Joining, moving and leaving take effect **today if today's day hasn't been started, otherwise tomorrow**. Every write needs `--data-dir` or `--real` as usual; the shared folder is given with `--folder`.
+A team lives in a shared folder; which team each of your dates belongs to is kept in `teams.json` in your own data folder. After any `day` or `block` write that saves, the day is published to its team and the envelope gets a notice `{"type": "team", "code", "message"}`; `code` is `published`, `unchanged`, `locked` (outside the edit window), `wrong_cycle`, `queued` (the folder couldn't be reached; retried on the next save), `withdrawn` (the day was deleted, so its team copy was taken out; inside the edit window only) or `no_day`. Days with no team get no notice. A day stays with the team you were in on that date, so after a move or leave, editing your last day in a team (or an earlier one) republishes it there inside the edit window; days after your last day belong to no team, or to the new one (T-Q12). `day start` on a team day uses the team's cycle time and target for that date. If the team folder can't be read (not synced yet), it uses the team's settings as last read on this computer and adds a `team_settings_kept` warning to `notices`, or, if they have never been read here, your own with a `team_settings_unread` warning (T-13). Joining, moving and leaving take effect **today if today's day hasn't been started, otherwise tomorrow**. Every write needs `--data-dir` or `--real` as usual; the shared folder is given with `--folder`.
 
 | Command | Does | Backed by |
 |---|---|---|
 | `office-oee team create --folder PATH --name "Team A" --as "Your name" [--id team-a]` | Start a team with your cycle time and target, and join it. Refused if the folder already holds a team (`team_exists`). | `FolderChannel::create`, `Memberships::join` (T-02, T-03) |
-| `office-oee team join --folder PATH --as "Your name"` | Join a team and take its cycle time and target into your settings. From another team, this is a move: the old team's last day is the day before. You get a new member id in each team. | `Memberships::join`, `TeamConfig::setting_on` |
-| `office-oee team leave` | Leave; your published days stay and you're shown as a former member. | `Memberships::leave` |
-| `office-oee team cancel-move` | Cancel a move that hasn't started yet. | `Memberships::cancel_pending` |
+| `office-oee team join --folder PATH --as "Your name"` | Join a team and take its cycle time and target into your settings. From another team, this is a move: the old team's last day is the day before. You get a new member id in each team. Refused with `move_pending` while a move is waiting; cancel it first. | `Memberships::join`, `TeamConfig::setting_on` |
+| `office-oee team leave` | Leave; your published days stay and you're shown as a former member. Refused with `move_pending` while a move is waiting (T-16); cancel it first. | `Memberships::leave` |
+| `office-oee team cancel-move` | Cancel a move that hasn't started yet, and put back the cycle time and target it replaced: the team you stay in, or your own from before the join (`settings`, null when nothing changes). After leaving, cancelling a join doesn't put you back in the team you left. | `moves::cancel_move` (T-09, T-12) |
 | `office-oee team status [--date D]` | Your team on that date, any pending move, the team's cycle time, target, `max_points`, pending setting and edit window, and each member with joined, left, former and last published date. | `FolderChannel::members`, `fetch` |
 | `office-oee team report [--week-of D \| --day] [--csv] [--folder PATH]` | A team's week (or `--date`'s day): pooled figures, a row per member (former members marked), a row per day, skipped days with reasons, the rules versions and whether they mix. `--csv` adds a per-member CSV with the pooled team as its last row. `--folder` reports on any team folder, for example one you've left. | `team_report::team_report` (T-05) |
 | `office-oee team set [--cycle N] [--target N] [--edit-window DAYS]` | Cycle time and target change together from tomorrow, checked like `settings set`; an unreachable target is saved with a `target_unreachable` warning. The edit window (1 to 365 days) changes now. | `TeamConfig::set_from` (FR-046a) |
+
+`create`, `join`, `leave` and `cancel-move` change up to four files (your `teams.json` and `settings.json`, your `member.json` in each team folder). If one can't be written, the ones already changed are put back, so both teams and `teams.json` stay as they were and the error is the one that stopped it (T-17). If a file can't be put back either, the error is `team_change_incomplete` (exit as for data errors), and its message lists each file left changed.
 
 ### 5.4 Reports (read-only)
 
 | Command | Does | Backed by |
 |---|---|---|
-| `office-oee report day [--date]` | Availability, Efficiency, Quality, OEE, status (normal / holiday / zero-work), over-capacity flag, target, inputs. | `day_result`, `Metrics` |
+| `office-oee report day [--date]` | Availability, Efficiency, Quality, OEE, status (`worked` / `day-off` / `zero-work`; `day-off` was `holiday` before 1.1.16, see below), over-capacity flag, target, inputs. | `day_result`, `Metrics` |
 | `office-oee report week [--week-of D]` | The Week tab: per-day rows, pooled week metrics, loss minutes per category, over-capacity days, goal status and streak. | `week_report`, `goal_status`, shared builders (G7) |
 | `office-oee report trends [--weeks 4\|12\|26]` | One pooled point per working week. | `weekly_series` (D-55) |
 | `office-oee report goal [--week-of D]` | Status (on track / behind / met / not met) and streak. | `goal_status`, `goal_streak` (D-56) |
 | `office-oee report losses [--from --to]` | Minutes and blocks lost per category. | `LossMinutes` |
 | `office-oee export csv --from D --to D --out <dir>` | Writes the days and blocks CSVs exactly as the Export panel does, plus the spreadsheet totals CSV (`oee-totals-<from>-<to>.csv`); `--stdout days\|blocks\|totals` prints one instead. | `days_csv`, `blocks_csv`, `totals_csv`, `build_days` (D-51, D-52, D-60) |
 
+**Renamed in 1.1.16 (T-20): `holiday` is now `day-off`.** A day with nothing logged is a "day off" (GLOSSARY.md), whatever the reason. A day's `status` (for example in `report day` and `report week`; JSON, and so `--text`) is `day-off` where it was `holiday`. The `status` column of the days CSV (`export csv`, and the app's Export panel) is `day_off` where it was `holiday`, in the style of `zero_work`. Nothing else in the output changed: a day off still has `inputs: null` and zeros. The seed scenario is now `day-off-week`; `holiday-week` still works as an old name. A script that matches on `holiday` needs to match `day-off` (JSON) or `day_off` (CSV).
+
 ### 5.5 Testing and seeding (the part built for agents)
 
 | Command | Does |
 |---|---|
-| `office-oee data seed --scenario <name>` | Fill the data dir with a known dataset. Proposed scenarios: `appendix-a` (PRD Week 4, expected 58.4%), `empty`, `holiday-week`, `zero-work-day`, `over-capacity`, `uncategorised-day`, `streak-3`. |
+| `office-oee data seed --scenario <name>` | Fill the data dir with a known dataset. Proposed scenarios: `appendix-a` (PRD Week 4, expected 58.4%), `empty`, `day-off-week` (old name `holiday-week` still works), `zero-work-day`, `over-capacity`, `uncategorised-day`, `streak-3`. |
 | `office-oee data reset --yes` | Delete everything in the data dir. On the real folder it needs `--real` and `--yes`. |
 | `office-oee sim run <scenario.json>` | Run a scripted day in one call (see 5.6) and print the final state plus a step log. |
 | `office-oee check` | Read every file in the data dir, report unreadable files, and recompute each day to confirm the invariants below. |

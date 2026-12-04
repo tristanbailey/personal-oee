@@ -67,11 +67,11 @@ fn week4_seeds_five_days_and_the_week_report_reads_them() {
 #[test]
 fn the_other_scenarios_have_the_shape_they_name() {
     let s = Sandbox::new("shapes");
-    s.ok(&["data", "seed", "--scenario", "holiday-week"]);
+    s.ok(&["data", "seed", "--scenario", "day-off-week"]);
     let w = s.week();
     assert_eq!(w["days_counted"], 4);
     let wed = w["days"].as_array().unwrap().iter().find(|d| d["weekday"] == "Wed" || d["date"] == "2026-11-04").unwrap().clone();
-    assert_eq!(wed["status"], "holiday");
+    assert_eq!(wed["status"], "day-off");
 
     s.ok(&["data", "seed", "--scenario", "zero-work-day", "--yes"]);
     let d = s.ok(&["report", "day", "--date", "2026-11-02"])["result"].clone();
@@ -97,6 +97,7 @@ fn the_other_scenarios_have_the_shape_they_name() {
 #[test]
 fn seeding_over_data_needs_yes_and_a_known_scenario() {
     let s = Sandbox::new("yes");
+    // The old name for day-off-week still works (T-20).
     s.ok(&["data", "seed", "--scenario", "holiday-week"]);
     s.err(&["data", "seed", "--scenario", "week4"], 4, "data_not_empty");
     s.err(&["data", "seed", "--scenario", "nope", "--yes"], 2, "bad_scenario");

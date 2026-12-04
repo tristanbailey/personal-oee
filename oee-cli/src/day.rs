@@ -252,10 +252,15 @@ fn start(ctx: &Context, at: Option<&str>) -> Result<Reply, CliError> {
     };
     let planned = planned_for(&o.calendar, ctx.date);
     // A team day starts with the team's cycle time and target, and records the team (T-08).
-    let mut t = oee_store::moves::start_day(&o.store, ctx.date, start, planned, o.settings.core);
+    let (mut t, source) = oee_store::moves::start_day(&o.store, ctx.date, start, planned, o.settings.core);
     let notices = t.tick(now);
     let saved = save(ctx, &o, &t)?;
-    Ok(Reply { result: with_saved(state_json(ctx, &t), saved), notices: notices_json(&notices) })
+    let mut notices = notices_json(&notices);
+    // T-13: the team folder couldn't be read, so say whose settings the day uses.
+    if let Some((code, message)) = source.notice() {
+        notices.push(json!({ "type": "warning", "code": code, "message": message }));
+    }
+    Ok(Reply { result: with_saved(state_json(ctx, &t), saved), notices })
 }
 
 fn status(ctx: &Context) -> Result<Reply, CliError> {
@@ -288,9 +293,9 @@ fn toggle(ctx: &Context, want: Want) -> Result<Reply, CliError> {
                 .hint("Run `office-oee day extend --to HH:MM` to reopen it."))
         }
         (Mode::Downtime { since }, Want::Start) => {
-            return refuse("already_in_downtime", format!("Downtime has been running since {}.", hhmm(since)))
+            return refuse("already_in_downtime", format!("A stop has been running since {}.", hhmm(since)))
         }
-        (Mode::Work, Want::Stop) => return refuse("not_in_downtime", "No downtime is running.".into()),
+        (Mode::Work, Want::Stop) => return refuse("not_in_downtime", "No stop is running.".into()),
         _ => {}
     }
     let toggled = t.toggle_downtime_report(ctx.now.minutes);

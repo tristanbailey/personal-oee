@@ -50,19 +50,19 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         name: "day toggle",
-        summary: "Work becomes Downtime and back; refused in Planned or after the day ends",
+        summary: "Start a stop (time lost from now), or end it and go back to Work; refused in Planned downtime or after the day ends",
         writes: true,
         args: &[],
     },
     Command {
         name: "day downtime start",
-        summary: "Start downtime; refused if already in downtime",
+        summary: "Start a stop: time is lost from now; refused if one is already running",
         writes: true,
         args: &[],
     },
     Command {
         name: "day downtime stop",
-        summary: "Stop downtime and report lost blocks; refused if none is running",
+        summary: "End the stop and report the lost blocks; refused if none is running",
         writes: true,
         args: &[],
     },
@@ -215,7 +215,7 @@ pub const COMMANDS: &[Command] = &[
         name: "data seed",
         summary: "Replace the data folder with a known dataset (needs --yes if it holds data)",
         writes: true,
-        args: &[("--scenario <NAME>", "empty, week4, example-week, holiday-week, zero-work-day, over-capacity, uncategorised-day or streak-3")],
+        args: &[("--scenario <NAME>", "empty, week4, example-week, day-off-week, zero-work-day, over-capacity, uncategorised-day or streak-3")],
     },
     Command {
         name: "data reset",
@@ -231,7 +231,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         name: "report day",
-        summary: "Availability, Efficiency, Quality, OEE for one day; no record is a holiday",
+        summary: "Availability, Efficiency, Quality, OEE for one day; no record is a day off",
         writes: false,
         args: &[],
     },
@@ -438,7 +438,7 @@ pub fn schema_for(name: &str) -> Option<Value> {
         "report day" => object(&[
             ("date", string()),
             ("metrics", json!({ "type": "object", "description": "availability, efficiency, quality, oee, over_capacity, status, display" })),
-            ("inputs", json!({ "type": ["object", "null"], "description": "null for a holiday" })),
+            ("inputs", json!({ "type": ["object", "null"], "description": "null for a day off" })),
         ]),
         "report week" => object(&[
             ("week_of", string()),
@@ -499,6 +499,7 @@ pub fn schema_for(name: &str) -> Option<Value> {
         "team cancel-move" => object(&[
             ("cancelled", json!({ "type": "object", "description": "the membership that was waiting" })),
             ("staying_in", json!({ "type": ["object", "null"] })),
+            ("settings", json!({ "type": ["object", "null"], "description": "cycle_minutes and target put back: the staying team's, or yours from before the join; null when unchanged" })),
             ("saved", json!({ "type": "boolean" })),
         ]),
         "team status" => object(&[
@@ -565,14 +566,14 @@ fn object(fields: &[(&str, Value)]) -> Value {
 fn day_state_schema(name: &str) -> Value {
     let mut fields = vec![
         ("date", string()),
-        ("mode", json!({ "type": "object", "description": "kind: work | downtime (since) | planned (planned_kind, until) | ended" })),
+        ("mode", json!({ "type": "object", "description": "kind: work | downtime (a stop is running, since) | planned (planned_kind, until) | ended" })),
         ("start", string()),
         ("end", string()),
         ("finalised", json!({ "type": "boolean" })),
         ("block", json!({ "type": ["object", "null"], "description": "number, of, start, end, minutes_left; null when the day is not running" })),
         ("uncategorised_blocks", json!({ "type": "integer" })),
         ("metrics", json!({ "type": "object", "description": "availability, efficiency, quality, oee (1.0 = 100%), over_capacity, status, display" })),
-        ("inputs", json!({ "type": "object", "description": "day_minutes, planned_minutes, downtime_minutes, work_points, rework_points, target_points, losses" })),
+        ("inputs", json!({ "type": "object", "description": "day_minutes, planned_minutes, downtime_minutes (lost minutes), work_points, rework_points, target_points, losses" })),
     ];
     if !matches!(name, "day status" | "day show") {
         fields.push(("saved", json!({ "type": "boolean", "description": "false with --dry-run" })));
@@ -584,7 +585,7 @@ fn day_state_schema(name: &str) -> Value {
         fields.push(("defaulted_to_system_down", json!({ "type": "integer" })));
     }
     if name == "day show" {
-        fields.push(("record", json!({ "type": "object", "description": "start, end, finalised, planned, downtime, blocks" })));
+        fields.push(("record", json!({ "type": "object", "description": "start, end, finalised, planned, downtime (the stops), blocks" })));
     }
     object(&fields)
 }

@@ -58,7 +58,7 @@ pub fn metrics_json(m: &Metrics) -> Value {
 
 pub fn status_name(s: DayStatus) -> &'static str {
     match s {
-        DayStatus::Holiday => "holiday",
+        DayStatus::DayOff => "day-off",
         DayStatus::ZeroWork => "zero-work",
         DayStatus::Worked => "worked",
     }
