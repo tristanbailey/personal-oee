@@ -1,0 +1,206 @@
+//! T-18: publishing to the team folder happens on a background thread, so a
+//! slow folder (Dropbox or iCloud downloading a file) never holds up the
+//! window. The app hands over jobs and picks up results once a frame.
+//!
+//! There is one worker thread, so jobs run one at a time in the order given
+//! and the outbox is never written twice at once by the app. Jobs that pile up
+//! while the folder is slow are merged: of several waiting to publish the same
+//! date, only the last runs.
+
+use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
+
+use chrono::NaiveDate;
+use oee_core::Settings;
+use oee_store::publish::{self, Published, Publisher};
+use oee_store::store::Store;
+
+/// Work for the publishing thread.
+#[derive(Debug, Clone)]
+pub enum Job {
+    /// Publish one day (T-04). Its result comes back.
+    Day { date: NaiveDate, today: NaiveDate, now: u32, local: Settings },
+    /// Once per run: put right recent days left part-published (T-15).
+    Recent { today: NaiveDate, now: u32, local: Settings },
+    /// Once a minute: recent days under new scoring rules (T-07), then the outbox.
+    Minute { today: NaiveDate, now: u32, local: Settings },
+    /// Tests: answered once every job before it has run.
+    #[cfg(test)]
+    Flush(Sender<()>),
+}
+
+/// What publishing a day came to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Done {
+    pub date: NaiveDate,
+    pub published: Published,
+}
+
+/// Runs one job. The real one publishes through `oee_store::publish`; tests
+/// swap in a slow one.
+pub type Runner = Box<dyn FnMut(&Job) -> Option<Done> + Send>;
+
+pub struct PublishWorker {
+    jobs: Option<Sender<Job>>,
+    done: Option<Receiver<Done>>,
+}
+
+impl PublishWorker {
+    /// A worker publishing from `store`, or one that does nothing without a store.
+    pub fn new(store: Option<&Store>, who: Publisher) -> Self {
+        match store {
+            Some(s) => {
+                let store = Store::new(s.root());
+                Self::with_runner(Box::new(move |job| run(&store, &who, job)))
+            }
+            None => Self { jobs: None, done: None },
+        }
+    }
+
+    pub fn with_runner(mut runner: Runner) -> Self {
+        let (jobs_tx, jobs_rx) = channel::<Job>();
+        let (done_tx, done_rx) = channel();
+        std::thread::Builder::new()
+            .name("publish".into())
+            .spawn(move || {
+                while let Ok(first) = jobs_rx.recv() {
+                    // Everything waiting, so repeats can be merged.
+                    let mut batch = vec![first];
+                    loop {
+                        match jobs_rx.try_recv() {
+                            Ok(j) => batch.push(j),
+                            Err(TryRecvError::Empty) => break,
+                            Err(TryRecvError::Disconnected) => break,
+                        }
+                    }
+                    for (i, job) in batch.iter().enumerate() {
+                        if superseded(job, &batch[i + 1..]) {
+                            continue;
+                        }
+                        #[cfg(test)]
+                        if let Job::Flush(ack) = job {
+                            let _ = ack.send(());
+                            continue;
+                        }
+                        if let Some(d) = runner(job) {
+                            if done_tx.send(d).is_err() {
+                                return;
+                            }
+                        }
+                    }
+                }
+            })
+            .expect("start the publishing thread");
+        Self { jobs: Some(jobs_tx), done: Some(done_rx) }
+    }
+
+    /// Hand a job to the thread. Never waits.
+    pub fn send(&self, job: Job) {
+        if let Some(tx) = &self.jobs {
+            let _ = tx.send(job);
+        }
+    }
+
+    /// Results ready so far. Never waits.
+    pub fn take(&self) -> Vec<Done> {
+        self.done.as_ref().map(|rx| rx.try_iter().collect()).unwrap_or_default()
+    }
+
+    /// Wait until every job sent so far has run (tests only).
+    #[cfg(test)]
+    pub fn wait(&self) {
+        let (tx, rx) = channel();
+        self.send(Job::Flush(tx));
+        if self.jobs.is_some() {
+            let _ = rx.recv();
+        }
+    }
+}
+
+/// A job made pointless by one waiting after it: a later publish of the same
+/// day, or a later run of the same once-a-minute or catch-up work.
+fn superseded(job: &Job, later: &[Job]) -> bool {
+    later.iter().any(|l| match (job, l) {
+        (Job::Day { date: a, .. }, Job::Day { date: b, .. }) => a == b,
+        (Job::Minute { .. }, Job::Minute { .. }) | (Job::Recent { .. }, Job::Recent { .. }) => true,
+        _ => false,
+    })
+}
+
+fn run(store: &Store, who: &Publisher, job: &Job) -> Option<Done> {
+    match *job {
+        Job::Day { date, today, now, local } => {
+            Some(Done { date, published: publish::publish_day(store, date, today, now, local, who) })
+        }
+        Job::Recent { today, now, local } => {
+            publish::publish_recent(store, today, now, local, who);
+            None
+        }
+        Job::Minute { today, now, local } => {
+            publish::republish_for_rules(store, today, now, local, who);
+            publish::flush_outbox(store, today, now, local, who);
+            None
+        }
+        #[cfg(test)]
+        Job::Flush(_) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    fn date(d: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(2027, 1, d).unwrap()
+    }
+
+    fn day(d: u32, now: u32) -> Job {
+        Job::Day { date: date(d), today: date(11), now, local: Settings::default() }
+    }
+
+    #[test]
+    fn sending_never_waits_for_a_slow_folder_and_jobs_run_one_at_a_time_merged() {
+        // A folder that hangs until released.
+        let (release_tx, release_rx) = channel::<()>();
+        let release_rx = Arc::new(Mutex::new(release_rx));
+        let ran = Arc::new(Mutex::new(Vec::new()));
+        let busy = Arc::new(Mutex::new(0_u32));
+        let (r, log, b) = (release_rx.clone(), ran.clone(), busy.clone());
+        let w = PublishWorker::with_runner(Box::new(move |job| {
+            *b.lock().unwrap() += 1;
+            assert_eq!(*b.lock().unwrap(), 1, "two jobs at once");
+            let _ = r.lock().unwrap().recv();
+            let Job::Day { date, now, .. } = *job else { unreachable!() };
+            log.lock().unwrap().push((date, now));
+            *b.lock().unwrap() -= 1;
+            Some(Done { date, published: Published::NoTeam })
+        }));
+
+        // The first job hangs; four more pile up behind it, all sent at once.
+        let started = std::time::Instant::now();
+        w.send(day(10, 600));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        for j in [day(11, 601), day(10, 602), day(11, 603), day(11, 604)] {
+            w.send(j);
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(1), "sending waited");
+        assert!(w.take().is_empty(), "nothing done while the folder hangs");
+
+        for _ in 0..5 {
+            let _ = release_tx.send(());
+        }
+        w.wait();
+        // The 10th once more (its latest), and the 11th once (its latest).
+        assert_eq!(*ran.lock().unwrap(), vec![(date(10), 600), (date(10), 602), (date(11), 604)]);
+        let done: Vec<NaiveDate> = w.take().into_iter().map(|d| d.date).collect();
+        assert_eq!(done, vec![date(10), date(10), date(11)]);
+    }
+
+    #[test]
+    fn without_a_data_folder_nothing_runs() {
+        let w = PublishWorker::new(None, Publisher::new("test"));
+        w.send(day(10, 600));
+        w.wait();
+        assert!(w.take().is_empty());
+    }
+}

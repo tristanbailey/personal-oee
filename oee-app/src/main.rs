@@ -13,6 +13,7 @@ mod mini;
 mod notify;
 mod past_day;
 mod practice;
+mod publish_worker;
 mod reminder;
 mod settings;
 mod team_screen;
@@ -100,8 +101,9 @@ struct App {
     /// When the last frame ran, to notice the Mac waking from sleep.
     last_frame: chrono::DateTime<Local>,
     all_days_cache: Option<(std::time::Instant, Vec<(NaiveDate, oee_core::DayRecord)>)>,
-    /// T-04: publishes each saved day's totals to its team.
-    publisher: oee_store::publish::Publisher,
+    /// T-04: publishes each saved day's totals to its team, on its own
+    /// thread so a slow team folder never holds up the window (T-18).
+    publishing: publish_worker::PublishWorker,
     /// When today was last published and the outbox retried.
     last_publish: std::time::Instant,
     /// The clock's minute this frame, for publishing from the save helpers.
@@ -171,6 +173,10 @@ impl App {
 
     fn open(store: Option<store::Store>, today: NaiveDate, now: u32) -> Self {
         let tab = store.as_ref().map(|s| s.load_ui().tab).unwrap_or_default();
+        let publishing = publish_worker::PublishWorker::new(
+            store.as_ref(),
+            oee_store::publish::Publisher::new(env!("CARGO_PKG_VERSION")),
+        );
         let mut app = Self {
             tracker: None,
             messages: Vec::new(),
@@ -195,7 +201,7 @@ impl App {
             week_cache: None,
             export_form: export_screen::ExportForm::default(),
             all_days_cache: None,
-            publisher: oee_store::publish::Publisher::new(env!("CARGO_PKG_VERSION")),
+            publishing,
             last_publish: std::time::Instant::now(),
             now: 0,
             last_team_message: None,
@@ -372,23 +378,41 @@ impl App {
         }
     }
 
-    /// T-04: publish `date` to its team. Says so only when the team copy
-    /// wasn't updated, and not twice in a row.
+    /// T-04: publish `date` to its team. T-18: handed to the publishing
+    /// thread; the result is picked up by [`App::take_published`].
     fn publish(&mut self, date: NaiveDate) {
-        use oee_store::publish::{publish_day, Published};
-        let Some(store) = &self.store else { return };
-        let p = publish_day(store, date, Local::now().date_naive(), self.now, self.settings.core, &self.publisher);
-        let worth_saying = matches!(
-            p,
-            Published::Locked { .. } | Published::WrongCycle { .. } | Published::Queued { .. }
-        );
-        if worth_saying {
-            let msg = p.message(date);
-            if self.last_team_message.as_deref() != Some(msg.as_str()) {
-                self.last_team_message = Some(msg.clone());
-                self.push_message(msg);
+        self.publishing.send(publish_worker::Job::Day {
+            date,
+            today: Local::now().date_naive(),
+            now: self.now,
+            local: self.settings.core,
+        });
+    }
+
+    /// Results from the publishing thread. Says so only when the team copy
+    /// wasn't updated, and not twice in a row.
+    fn take_published(&mut self) {
+        use oee_store::publish::Published;
+        for done in self.publishing.take() {
+            let worth_saying = matches!(
+                done.published,
+                Published::Locked { .. } | Published::WrongCycle { .. } | Published::Queued { .. }
+            );
+            if worth_saying {
+                let msg = done.published.message(done.date);
+                if self.last_team_message.as_deref() != Some(msg.as_str()) {
+                    self.last_team_message = Some(msg.clone());
+                    self.push_message(msg);
+                }
             }
         }
+    }
+
+    /// Wait for the publishing thread and take its results (tests only).
+    #[cfg(test)]
+    fn finish_publishing(&mut self) {
+        self.publishing.wait();
+        self.take_published();
     }
 
     /// T-08: carry out what was pressed on the Team tab.
@@ -498,25 +522,22 @@ impl App {
     }
 
     /// Once a minute: today's totals so far, and anything waiting in the outbox.
+    /// T-18: all of it runs on the publishing thread.
     fn publish_periodically(&mut self) {
+        use publish_worker::Job;
+        self.take_published();
+        let (today, now, local) = (Local::now().date_naive(), self.now, self.settings.core);
         if !self.caught_up {
             // T-15: once per run, put right recent days left part-published.
             self.caught_up = true;
-            if let Some(store) = &self.store {
-                let today = Local::now().date_naive();
-                oee_store::publish::publish_recent(store, today, self.now, self.settings.core, &self.publisher);
-            }
+            self.publishing.send(Job::Recent { today, now, local });
         }
         if self.last_publish.elapsed() < std::time::Duration::from_secs(60) {
             return;
         }
         self.last_publish = std::time::Instant::now();
-        if let Some(store) = &self.store {
-            let today = Local::now().date_naive();
-            // T-07: recent days under new scoring rules (once per version), then the outbox.
-            oee_store::publish::republish_for_rules(store, today, self.now, self.settings.core, &self.publisher);
-            oee_store::publish::flush_outbox(store, today, self.now, self.settings.core, &self.publisher);
-        }
+        // T-07: recent days under new scoring rules (once per version), then the outbox.
+        self.publishing.send(Job::Minute { today, now, local });
         if self.tracker.is_some() && self.unreadable.is_none() {
             self.publish(self.today);
         }
@@ -1417,6 +1438,7 @@ mod tests {
         let mut app = App::open(Some(store::Store::new(&data)), yesterday, hm(10, 0));
         app.tracker = Some(Tracker::start_day(hm(9, 0), vec![], Settings::default()));
         app.save_if_changed();
+        app.finish_publishing();
         // Its team copy left at 10:00, as if published during the day.
         let s = store::Store::new(&data);
         let who = oee_store::publish::Publisher::new("test");
@@ -1429,6 +1451,7 @@ mod tests {
         let part = points(&file);
 
         app.roll_over_if_new_day(today, hm(8, 0));
+        app.finish_publishing();
         assert!(points(&file) > part, "still {part} points");
         let _ = std::fs::remove_dir_all(data.parent().unwrap());
     }
@@ -1441,6 +1464,7 @@ mod tests {
         app.now = hm(10, 0);
         app.tracker = Some(Tracker::start_day(hm(9, 0), vec![], Settings::default()));
         app.save_if_changed();
+        app.finish_publishing();
         let file = shared.join("members/ana-1/days").join(format!("{today}.json"));
         assert!(file.exists(), "no team copy at {}", file.display());
         assert!(app.messages.iter().all(|m| !m.contains("Team A")), "{:?}", app.messages);
@@ -1459,11 +1483,13 @@ mod tests {
         let pd = app.past_day.as_mut().unwrap();
         pd.record.as_mut().unwrap().add_downtime(hm(10, 0), hm(10, 40));
         app.save_past_day_if_changed();
+        app.finish_publishing();
         assert!(app.messages.iter().any(|m| m.contains("locked")), "{:?}", app.messages);
         assert!(!shared.join("members/ana-1/days").join(format!("{old}.json")).exists());
         // Saying it once is enough.
         let count = app.messages.len();
         app.publish(old);
+        app.finish_publishing();
         assert_eq!(app.messages.len(), count);
         let _ = std::fs::remove_dir_all(data.parent().unwrap());
     }
