@@ -259,7 +259,7 @@ pub fn show_review(ui: &mut egui::Ui, rows: &[ReviewRow]) -> Option<NaiveDate> {
                 ui.label(RichText::new(&row.label).monospace());
                 ui.label(RichText::new(&row.points).monospace());
                 ui.label(RichText::new(&row.efficiency).monospace());
-                if ui.button("Review →").clicked() {
+                if ui.button("Review ›").clicked() {
                     clicked = Some(row.date);
                 }
                 ui.end_row();

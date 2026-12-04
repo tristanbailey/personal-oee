@@ -155,7 +155,7 @@ pub fn show(ctx: &egui::Context, v: &View) -> Option<Action> {
                 if ui.small_button("Open").on_hover_text("Show the main window").clicked() {
                     action = Some(Action::OpenMain);
                 }
-                if ui.small_button("✕").on_hover_text("Close the widget").clicked() {
+                if ui.small_button("×").on_hover_text("Close the widget").clicked() {
                     action = Some(Action::Close);
                 }
             });
@@ -196,7 +196,7 @@ pub fn show(ctx: &egui::Context, v: &View) -> Option<Action> {
                 if ui.add_enabled(v.toggle.action.is_some(), toggle).clicked() {
                     action = Some(Action::Toggle);
                 }
-                let text = if v.rework_on { "Rework ✓" } else { "Rework" };
+                let text = if v.rework_on { "Rework ✔" } else { "Rework" };
                 let rework = egui::Button::new(RichText::new(text).size(14.0))
                     .min_size(Vec2::new(ui.available_width(), 40.0));
                 if ui.add_enabled(v.rework_target.is_some(), rework).clicked() {

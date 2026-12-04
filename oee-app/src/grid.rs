@@ -174,7 +174,7 @@ fn paint_cell(ui: &mut egui::Ui, size: Vec2, cell: &Cell, selected: bool) -> boo
         ui.painter().text(
             rect.right_bottom() + Vec2::new(-8.0, -6.0),
             egui::Align2::RIGHT_BOTTOM,
-            "✓",
+            "✔",
             egui::FontId::proportional(14.0),
             pal.ink,
         );
