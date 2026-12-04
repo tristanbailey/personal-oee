@@ -1313,6 +1313,9 @@ mod tests {
         let warning = app.team_form.plan.as_ref().expect("a plan").warning();
         assert!(warning.contains("from Team A to Team B from tomorrow"), "{warning}");
         assert!(warning.contains("Today and earlier days stay with Team A"), "{warning}");
+        // T-Q12: the old team's days can still be edited inside its edit window.
+        assert!(warning.contains("You can still change them until its edit window locks them"), "{warning}");
+        assert!(!warning.contains("no longer"), "{warning}");
         // Nothing changes until the warning is confirmed.
         assert!(store::Store::new(&data).load_memberships().unwrap().pending(today).is_none());
 

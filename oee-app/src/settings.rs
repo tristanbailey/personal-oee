@@ -55,7 +55,16 @@ pub fn show(ui: &mut egui::Ui, form: &mut SettingsForm) -> bool {
             ui.add(egui::TextEdit::singleline(&mut form.end).desired_width(60.0));
             ui.end_row();
             ui.label("Base target (Work points)");
-            ui.add(egui::TextEdit::singleline(&mut form.target).desired_width(60.0));
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut form.target).desired_width(60.0));
+                // D-63: updates as the start, finish and cycle fields change.
+                if let Some((most, above)) = form.reach() {
+                    ui.weak(format!("Most possible in a normal day: {most}"));
+                    if above {
+                        crate::theme::error(ui, "Can't be reached in a normal day");
+                    }
+                }
+            });
             ui.end_row();
             ui.label("Cycle time (minutes)");
             ui.horizontal(|ui| {

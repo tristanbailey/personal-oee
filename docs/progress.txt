@@ -129,3 +129,11 @@
     hold the new team's target.
   - Tests: 1 app, 1 worker, 1 store. Each new test fails without its fix. All pass.
   Still open: the app's move warning says earlier days "can no longer be changed".
+
+2026-12-04  Move warning text and D-63 done (1.1.21).
+  - The move warning no longer says the old team's days "can no longer be
+    changed": they can, until its edit window locks them (T-Q12). App test checks it.
+  - D-63 app part: the Settings tab shows "Most possible in a normal day: N" beside
+    the target, from the fields as typed (SettingsForm::reach), and warns when the
+    target is above it. Save still allowed. 1 store test.
+  Still open: T-24 to T-26 (server, phase 2).

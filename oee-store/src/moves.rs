@@ -177,8 +177,8 @@ impl JoinPlan {
             Some(old) => {
                 let stays = if self.today_counts() { "Earlier days stay" } else { "Today and earlier days stay" };
                 format!(
-                    "You'll move from {} to {} from {when}. {stays} with {} and can no longer be changed in its figures.",
-                    old.team_name, self.entry.team_name, old.team_name
+                    "You'll move from {} to {} from {when}. {stays} with {}. You can still change them until its edit window locks them, and {} gets the changes.",
+                    old.team_name, self.entry.team_name, old.team_name, old.team_name
                 )
             }
             None => format!("You'll join {} from {when}.", self.entry.team_name),
