@@ -265,6 +265,11 @@ impl FolderChannel {
         self.root.join("members").join(member.as_str())
     }
 
+    /// Where a member's `member.json` is kept.
+    pub fn member_file(&self, member: &MemberId) -> PathBuf {
+        self.member_dir(member).join("member.json")
+    }
+
     fn day_path(&self, member: &MemberId, date: NaiveDate) -> PathBuf {
         self.member_dir(member).join("days").join(format!("{date}.json"))
     }
@@ -322,7 +327,7 @@ impl TeamChannel for FolderChannel {
     }
 
     fn save_member(&self, member: &MemberInfo) -> io::Result<()> {
-        write_json(&self.member_dir(&member.id).join("member.json"), member)
+        write_json(&self.member_file(&member.id), member)
     }
 
     fn publish(&self, summary: &TeamDaySummary) -> io::Result<()> {

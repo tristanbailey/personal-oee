@@ -175,6 +175,8 @@ A team lives in a shared folder; which team each of your dates belongs to is kep
 | `office-oee team report [--week-of D \| --day] [--csv] [--folder PATH]` | A team's week (or `--date`'s day): pooled figures, a row per member (former members marked), a row per day, skipped days with reasons, the rules versions and whether they mix. `--csv` adds a per-member CSV with the pooled team as its last row. `--folder` reports on any team folder, for example one you've left. | `team_report::team_report` (T-05) |
 | `office-oee team set [--cycle N] [--target N] [--edit-window DAYS]` | Cycle time and target change together from tomorrow, checked like `settings set`; an unreachable target is saved with a `target_unreachable` warning. The edit window (1 to 365 days) changes now. | `TeamConfig::set_from` (FR-046a) |
 
+`create`, `join`, `leave` and `cancel-move` change up to four files (your `teams.json` and `settings.json`, your `member.json` in each team folder). If one can't be written, the ones already changed are put back, so both teams and `teams.json` stay as they were and the error is the one that stopped it (T-17). If a file can't be put back either, the error is `team_change_incomplete` (exit as for data errors), and its message lists each file left changed.
+
 ### 5.4 Reports (read-only)
 
 | Command | Does | Backed by |

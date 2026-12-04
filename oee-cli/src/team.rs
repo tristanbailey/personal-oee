@@ -124,6 +124,8 @@ fn move_err(e: MoveFailure) -> CliError {
         MoveFailure::TeamExists(_) => CliError::new(Exit::Rule, "team_exists", e.to_string()).hint("Use `team join --folder …` to join it."),
         MoveFailure::Team(what, err) => team_err(&what, err),
         MoveFailure::Data(what, err) => data_err(&what, err),
+        MoveFailure::NotPutBack(..) => CliError::new(Exit::Data, "team_change_incomplete", e.to_string())
+            .hint("Put the files listed back by hand, or run `team status` to see where things stand."),
     }
 }
 
