@@ -16,3 +16,32 @@
   - Not committed: your own edits to GLOSSARY.md and docs/TEAM_PLAN.md (T-20 to T-26).
     Only the T-17 line of TEAM_PLAN.md went into the commit.
   Next: T-18 (publishing off the window's thread).
+
+2026-12-04  T-18 done (1.1.14, commit da2172b, tag v1.1.14)
+  Publishing now runs on a background thread, never on the window's thread.
+  - New oee-app/src/publish_worker.rs: one thread with a job queue. The app sends
+    Day (save, past-day edit, rollover), Recent (once per run, T-15) and Minute
+    (rules republish and outbox, T-07) jobs and never waits on them. take_published()
+    picks up results each frame and shows the same messages as before.
+  - One thread, so jobs run one at a time in order and the app never writes the
+    outbox twice at once. Jobs that pile up while the folder is slow are merged:
+    only the last publish of each date runs.
+  - Jobs still waiting when the app quits are lost. The next run's publish_recent
+    and the minute timer put them right.
+  - Still on the window's thread (not publishing): Start day and the team picker
+    each read team.json once when pressed.
+  - Tests: 2 new worker tests (a hung folder never blocks sending, jobs run one at
+    a time, repeats are merged; no data folder means nothing runs). The 3 app
+    publishing tests now call finish_publishing(). All workspace tests pass.
+  Next: T-19 (clear last_team_message once publishing works again).
+
+2026-12-04  T-19 done (1.1.15, tag v1.1.15)
+  A team message comes back once publishing has worked again.
+  - publish_worker::TeamNotices replaces App::last_team_message. A locked,
+    wrong-cycle or couldn't-reach message is shown once while it repeats.
+  - Published, Unchanged or Withdrawn clears a couldn't-reach message for any
+    date (the folder is back). It clears a locked or wrong-cycle message only for
+    the same date, so today's minute publish doesn't repeat an old locked day's
+    message every minute.
+  - Tests: 2 new in publish_worker.rs. All workspace tests pass.
+  Next: T-20 (glossary: "Day off" for "Holiday").

@@ -108,8 +108,9 @@ struct App {
     last_publish: std::time::Instant,
     /// The clock's minute this frame, for publishing from the save helpers.
     now: u32,
-    /// The last team message shown, so it isn't repeated every save.
-    last_team_message: Option<String>,
+    /// Team messages already shown, so they aren't repeated every save
+    /// but come back after publishing worked again (T-19).
+    team_notices: publish_worker::TeamNotices,
     /// T-06: the Monday of the week on the Team tab, and its figures, refreshed every 5 seconds.
     team_monday: NaiveDate,
     team: team_screen::TeamLoader,
@@ -204,7 +205,7 @@ impl App {
             publishing,
             last_publish: std::time::Instant::now(),
             now: 0,
-            last_team_message: None,
+            team_notices: Default::default(),
             team_monday: week_screen::week_start(today),
             team: Default::default(),
             team_form: Default::default(),
@@ -390,20 +391,11 @@ impl App {
     }
 
     /// Results from the publishing thread. Says so only when the team copy
-    /// wasn't updated, and not twice in a row.
+    /// wasn't updated, once until publishing works again (T-19).
     fn take_published(&mut self) {
-        use oee_store::publish::Published;
         for done in self.publishing.take() {
-            let worth_saying = matches!(
-                done.published,
-                Published::Locked { .. } | Published::WrongCycle { .. } | Published::Queued { .. }
-            );
-            if worth_saying {
-                let msg = done.published.message(done.date);
-                if self.last_team_message.as_deref() != Some(msg.as_str()) {
-                    self.last_team_message = Some(msg.clone());
-                    self.push_message(msg);
-                }
+            if let Some(msg) = self.team_notices.note(&done) {
+                self.push_message(msg);
             }
         }
     }

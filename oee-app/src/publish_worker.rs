@@ -35,6 +35,47 @@ pub struct Done {
     pub published: Published,
 }
 
+/// Which publishing results are worth a message, so one isn't repeated on
+/// every save, but comes back once publishing has worked again (T-19).
+#[derive(Debug, Default)]
+pub struct TeamNotices {
+    /// The last message shown: its date, whether it was about reaching the
+    /// folder, and its text.
+    last: Option<(NaiveDate, bool, String)>,
+}
+
+impl TeamNotices {
+    /// The message to show for `done`, if any.
+    ///
+    /// Locked, wrong-cycle and couldn't-reach results are said once, not again
+    /// while they repeat. A result that reached the team (published, already
+    /// there, withdrawn) forgets a couldn't-reach message for any date, since
+    /// the folder is back, and any message for its own date, so the same
+    /// problem later is said again. A success for another date leaves a locked
+    /// or wrong-cycle message alone: today's minute publish doesn't make an
+    /// old locked day say so again every minute.
+    pub fn note(&mut self, done: &Done) -> Option<String> {
+        match &done.published {
+            Published::Locked { .. } | Published::WrongCycle { .. } | Published::Queued { .. } => {
+                let text = done.published.message(done.date);
+                if self.last.as_ref().is_some_and(|(_, _, t)| *t == text) {
+                    return None;
+                }
+                let queued = matches!(done.published, Published::Queued { .. });
+                self.last = Some((done.date, queued, text.clone()));
+                Some(text)
+            }
+            Published::Published { .. } | Published::Unchanged { .. } | Published::Withdrawn { .. } => {
+                if self.last.as_ref().is_some_and(|(date, queued, _)| *queued || *date == done.date) {
+                    self.last = None;
+                }
+                None
+            }
+            Published::NoTeam | Published::NoDay => None,
+        }
+    }
+}
+
 /// Runs one job. The real one publishes through `oee_store::publish`; tests
 /// swap in a slow one.
 pub type Runner = Box<dyn FnMut(&Job) -> Option<Done> + Send>;
@@ -194,6 +235,54 @@ mod tests {
         assert_eq!(*ran.lock().unwrap(), vec![(date(10), 600), (date(10), 602), (date(11), 604)]);
         let done: Vec<NaiveDate> = w.take().into_iter().map(|d| d.date).collect();
         assert_eq!(done, vec![date(10), date(10), date(11)]);
+    }
+
+    fn done(d: u32, published: Published) -> Done {
+        Done { date: date(d), published }
+    }
+
+    fn queued() -> Published {
+        Published::Queued { team_name: "Team A".into(), reason: "not there".into() }
+    }
+
+    fn published() -> Published {
+        Published::Published { team_name: "Team A".into(), revision: 3 }
+    }
+
+    fn locked() -> Published {
+        Published::Locked { team_name: "Team A".into(), age_days: 20, window_days: 14 }
+    }
+
+    #[test]
+    fn a_folder_message_comes_back_after_publishing_worked_again() {
+        let mut n = TeamNotices::default();
+        // Morning: the folder drops out. Said once, not on every save.
+        assert!(n.note(&done(11, queued())).is_some_and(|m| m.starts_with("Couldn't reach Team A's folder")));
+        assert_eq!(n.note(&done(11, queued())), None);
+        // It's back.
+        assert_eq!(n.note(&done(11, published())), None);
+        assert_eq!(n.note(&done(11, Published::Unchanged { team_name: "Team A".into(), revision: 3 })), None);
+        // Afternoon: it drops out again, and that is said again.
+        assert!(n.note(&done(11, queued())).is_some());
+        // Any date reaching the team means the folder is back.
+        assert_eq!(n.note(&done(10, published())), None);
+        assert!(n.note(&done(11, queued())).is_some());
+    }
+
+    #[test]
+    fn a_locked_day_is_said_once_while_edited_and_again_after_its_own_success() {
+        let mut n = TeamNotices::default();
+        assert!(n.note(&done(1, locked())).is_some());
+        // Today's minute publish in between doesn't make it repeat.
+        assert_eq!(n.note(&done(11, published())), None);
+        assert_eq!(n.note(&done(1, locked())), None);
+        // Nothing to say about days with no team or nothing saved.
+        assert_eq!(n.note(&done(2, Published::NoTeam)), None);
+        assert_eq!(n.note(&done(2, Published::NoDay)), None);
+        // The day itself reached the team (say the window was widened): a
+        // later lock is new news.
+        assert_eq!(n.note(&done(1, published())), None);
+        assert!(n.note(&done(1, locked())).is_some());
     }
 
     #[test]
