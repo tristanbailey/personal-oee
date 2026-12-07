@@ -245,7 +245,7 @@ mod tests {
         let steps = oee_core::waterfall(&w.totals);
         let (first, last) = (steps.first().unwrap(), steps.last().unwrap());
         assert_eq!(first.minutes(), w.totals.day_minutes - w.totals.planned_minutes);
-        assert!(steps.len() >= 6, "the example week loses time in four categories: {steps:?}");
+        assert_eq!(steps.len(), 7, "Available, all five categories, Worked: {steps:?}");
         let lost: u32 = steps[1..steps.len() - 1].iter().map(|s| s.minutes()).sum();
         assert_eq!(lost, w.totals.downtime_minutes());
         assert_eq!(first.minutes() - lost, last.minutes());

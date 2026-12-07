@@ -145,3 +145,9 @@
   - Checked in the running app on the example week (moved to this week in a
     throwaway folder): the figures match the Availability tile.
   - Tests: 4 core, 1 store (example week), 3 app. All 472 pass.
+
+2026-12-07  D-64 waterfall shows every lost-time category (1.1.23).
+  - oee_core::waterfall now always gives all five category steps; one with no
+    loss is 0 (from == to), so weeks compare bar for bar.
+  - Week tab: a zero step reads "0" and is drawn as a thin grey tick.
+  - Tests updated: core (order, all-zero week, clamping), store, app.

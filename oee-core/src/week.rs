@@ -75,8 +75,9 @@ impl Step {
 
 /// D-64: the waterfall from available time to worked time for pooled totals.
 ///
-/// Available, then one falling step per lost-time category with minutes, in
-/// the fixed order of FR-009, then Worked. Worked ÷ Available is the
+/// Available, then one falling step for every lost-time category, in the
+/// fixed order of FR-009, then Worked. A category with no minutes still has a
+/// step, of 0, so weeks always show the same bars. Worked ÷ Available is the
 /// Availability of FR-044. No available time (a week of days off) gives no
 /// steps. Rework costs Quality, not time, so it has no step.
 pub fn waterfall(totals: &DayInputs) -> Vec<Step> {
@@ -88,10 +89,8 @@ pub fn waterfall(totals: &DayInputs) -> Vec<Step> {
     let mut level = available;
     for c in LostCategory::ALL {
         let minutes = totals.losses.get(c).min(level);
-        if minutes > 0 {
-            steps.push(Step { kind: StepKind::Lost(c), from: level, to: level - minutes });
-            level -= minutes;
-        }
+        steps.push(Step { kind: StepKind::Lost(c), from: level, to: level - minutes });
+        level -= minutes;
     }
     steps.push(Step { kind: StepKind::Worked, from: 0, to: level });
     steps

@@ -353,7 +353,7 @@ pub enum WaterfallKind {
 pub struct WaterfallBar {
     /// Under the bar; a space becomes a line break when drawn.
     pub label: String,
-    /// Above the bar: "2,300" for a total, "-40" for a loss.
+    /// Above the bar: "2,300" for a total, "-40" for a loss, "0" for none.
     pub value: String,
     /// Shown on hover.
     pub tip: String,
@@ -408,7 +408,7 @@ pub fn waterfall_view(totals: &DayInputs) -> Option<Waterfall> {
                 },
                 StepKind::Lost(c) => WaterfallBar {
                     label: c.label().into(),
-                    value: format!("-{}", thousands(m)),
+                    value: if m == 0 { "0".into() } else { format!("-{}", thousands(m)) },
                     tip: format!("{}: {} min lost", c.label(), thousands(m)),
                     from: step.from,
                     to: step.to,
@@ -467,6 +467,8 @@ pub fn show_waterfall(ui: &mut egui::Ui, w: Option<&Waterfall>) {
         let lo = y_of(b.from.min(b.to)).max(hi + 2.0);
         let rect = Rect::from_min_max(pos2(cx - bar_w / 2.0, hi), pos2(cx + bar_w / 2.0, lo));
         let colour = match b.kind {
+            // A category with no lost time is a thin grey tick at its level.
+            _ if b.from == b.to => pal.muted,
             WaterfallKind::Total => pal.work,
             WaterfallKind::Lost => pal.down,
             WaterfallKind::ChangeOver => pal.change,
@@ -732,11 +734,15 @@ mod tests {
                 ("Available", "2,300", WaterfallKind::Total),
                 ("System Down", "-40", WaterfallKind::Lost),
                 ("Change Over", "-30", WaterfallKind::ChangeOver),
+                ("Idle", "0", WaterfallKind::Lost),
+                ("Management", "0", WaterfallKind::Lost),
+                ("Wait", "0", WaterfallKind::Lost),
                 ("Worked 97.0%", "2,230", WaterfallKind::Total),
             ]
         );
         assert_eq!(w.bars[1].tip, "System Down: 40 min lost");
-        assert_eq!(w.bars[3].tip, "Worked time: 2,230 min, 97.0% of available");
+        assert_eq!(w.bars[3].tip, "Idle: 0 min lost");
+        assert_eq!(w.bars[6].tip, "Worked time: 2,230 min, 97.0% of available");
     }
 
     #[test]
