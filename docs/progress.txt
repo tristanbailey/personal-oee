@@ -224,3 +224,29 @@
   - Left for D-65: PRD FR-002 still says blocks are a fixed 20 minutes, against
     FR-001 (cycle time is a setting). FR-013, FR-016, FR-017, FR-033, FR-038 and
     FR-047 also say 20 where they mean one block.
+
+2026-12-09  T-29 done (1.1.26)
+  A team folder that can't be read never loses or skips a member's record.
+  - Before: mark_left read every member with `members().ok()`, which also skips any
+    member.json it can't parse. So a half-synced or damaged record of your own (or
+    a folder that was away) led to a fresh MemberInfo, saved over the real file,
+    losing the join date. With the folder away it made a stray folder where the
+    shared one should be. cancel_move's reopen step used the same read and was
+    skipped silently, so the old team still listed you as left.
+  - Now both go through set_left: read team.json first (folder there?), then only
+    your own member.json via the new FolderChannel::member, which errors on a file
+    it can't read instead of treating it as missing. A failure is MoveFailure::Team
+    and the T-17 journal puts every file back.
+  - Thinking: failing is better than guessing, because the guess is written to a
+    shared folder that teammates read, and it can't be told apart from the truth
+    later. The cost: leave, move and cancel now need the old team's folder to be
+    reachable. That seems right: the person is told to wait for the sync.
+    Reading only your own file follows T-14 (a teammate's unsynced file never
+    holds you up).
+  - Decided: a record that is simply missing (folder readable, no file) is made
+    again from the membership, for both leave and cancel. It overwrites nothing.
+  - Checked with the CLI on a throwaway folder: team leave with the folder away
+    and with a damaged member.json both refuse (team_unreadable) and change
+    nothing; no stray folder appears.
+  - Tests: 4 new in moves.rs, each seen failing first. All workspace tests pass.
+  Next: D-65 (grid and Extend follow the cycle time), then review candidate 3.
