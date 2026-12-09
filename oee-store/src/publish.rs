@@ -241,17 +241,12 @@ pub fn queued(store: &Store) -> Vec<NaiveDate> {
 
 /// The minute a day's totals are taken at: now for today, the whole day for a past date.
 fn minute_for(date: NaiveDate, today: NaiveDate, now: u32) -> u32 {
-    use std::cmp::Ordering::*;
-    match date.cmp(&today) {
-        Equal => now,
-        Less => 24 * 60,
-        Greater => 0,
-    }
+    crate::clock::Now { date: today, minutes: now }.minute_for(date)
 }
 
 /// Publish `date`'s totals to its team if the rules allow. `today` and `now`
 /// (minutes since midnight) are the clock; `local` is the person's settings.
-pub fn publish_day(store: &Store, date: NaiveDate, today: NaiveDate, now: u32, local: Settings, who: &Publisher) -> Published {
+pub(crate) fn publish_day(store: &Store, date: NaiveDate, today: NaiveDate, now: u32, local: Settings, who: &Publisher) -> Published {
     let outcome = try_publish(store, date, today, now, local, who);
     let mut outbox = load_outbox(store);
     let changed = if matches!(outcome, Published::Queued { .. }) {
@@ -342,10 +337,18 @@ fn try_publish(store: &Store, date: NaiveDate, today: NaiveDate, now: u32, local
     }
 }
 
-/// Try every date in the outbox again. Returns what happened to each.
-pub fn flush_outbox(store: &Store, today: NaiveDate, now: u32, local: Settings, who: &Publisher) -> Vec<(NaiveDate, Published)> {
+/// Try every date in the outbox again but `skip`. Returns what happened to each.
+pub(crate) fn flush_outbox(
+    store: &Store,
+    today: NaiveDate,
+    now: u32,
+    local: Settings,
+    who: &Publisher,
+    skip: Option<NaiveDate>,
+) -> Vec<(NaiveDate, Published)> {
     queued(store)
         .into_iter()
+        .filter(|d| Some(*d) != skip)
         .map(|d| (d, publish_day(store, d, today, now, local, who)))
         .collect()
 }
@@ -370,7 +373,7 @@ fn recent_days(store: &Store, ms: &Memberships, today: NaiveDate) -> Vec<NaiveDa
 /// left part-way (the app quit or the Mac slept before the day ended); days
 /// already up to date come back `Unchanged` and write nothing. Run when the
 /// app starts.
-pub fn publish_recent(store: &Store, today: NaiveDate, now: u32, local: Settings, who: &Publisher) -> Vec<(NaiveDate, Published)> {
+pub(crate) fn publish_recent(store: &Store, today: NaiveDate, now: u32, local: Settings, who: &Publisher) -> Vec<(NaiveDate, Published)> {
     let ms: Memberships = store.load_memberships().unwrap_or_default();
     if ms.entries.is_empty() {
         return Vec::new();
@@ -386,7 +389,7 @@ pub fn publish_recent(store: &Store, today: NaiveDate, now: u32, local: Settings
 /// every saved day still inside its team's edit window, so recent team figures
 /// all use the new rules. Older days keep their summaries (the team report
 /// notes the mix). Runs once per rules version; returns what it did.
-pub fn republish_for_rules(store: &Store, today: NaiveDate, now: u32, local: Settings, who: &Publisher) -> Vec<(NaiveDate, Published)> {
+pub(crate) fn republish_for_rules(store: &Store, today: NaiveDate, now: u32, local: Settings, who: &Publisher) -> Vec<(NaiveDate, Published)> {
     if load_outbox(store).rules_version >= who.rules_version {
         return Vec::new();
     }
@@ -408,17 +411,17 @@ pub fn republish_for_rules(store: &Store, today: NaiveDate, now: u32, local: Set
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::membership::Membership;
     use crate::team::{MemberInfo, TeamConfig};
     use oee_core::{hm, DayRecord, MemberId, TeamId};
     use std::path::PathBuf;
 
-    struct Setup {
+    pub(crate) struct Setup {
         base: PathBuf,
-        store: Store,
-        shared: PathBuf,
+        pub(crate) store: Store,
+        pub(crate) shared: PathBuf,
     }
 
     impl Drop for Setup {
@@ -427,16 +430,16 @@ mod tests {
         }
     }
 
-    fn date(d: u32) -> NaiveDate {
+    pub(crate) fn date(d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(2027, 1, d).unwrap()
     }
 
-    fn who() -> Publisher {
+    pub(crate) fn who() -> Publisher {
         Publisher { app_version: "1.1.3".into(), time_zone: "Europe/London".into(), rules_version: 1 }
     }
 
     /// Ana in Team A from the 4th, with the team folder at `shared`.
-    fn setup(name: &str) -> Setup {
+    pub(crate) fn setup(name: &str) -> Setup {
         let base = std::env::temp_dir().join(format!("oee-publish-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let store = Store::new(base.join("ana"));
@@ -455,13 +458,13 @@ mod tests {
         Setup { base, store, shared }
     }
 
-    fn worked_day() -> DayRecord {
+    pub(crate) fn worked_day() -> DayRecord {
         let mut r = DayRecord::new(hm(9, 0), hm(17, 40), vec![]);
         r.add_downtime(hm(10, 0), hm(10, 40));
         r
     }
 
-    fn summary_in_team(s: &Setup, d: u32) -> Option<TeamDaySummary> {
+    pub(crate) fn summary_in_team(s: &Setup, d: u32) -> Option<TeamDaySummary> {
         FolderChannel::new(&s.shared).fetch(date(d), date(d)).unwrap().summaries.pop()
     }
 
@@ -659,9 +662,9 @@ mod tests {
         assert_eq!(p.code(), "queued");
         assert_eq!(queued(&s.store), [date(5)]);
         // Still away: stays queued.
-        assert_eq!(flush_outbox(&s.store, date(5), hm(12, 5), Settings::default(), &who())[0].1.code(), "queued");
+        assert_eq!(flush_outbox(&s.store, date(5), hm(12, 5), Settings::default(), &who(), None)[0].1.code(), "queued");
         std::fs::rename(&away, &s.shared).unwrap();
-        let done = flush_outbox(&s.store, date(5), hm(12, 10), Settings::default(), &who());
+        let done = flush_outbox(&s.store, date(5), hm(12, 10), Settings::default(), &who(), None);
         assert_eq!(done[0].1.code(), "published");
         assert!(queued(&s.store).is_empty());
         assert!(!s.store.root().join("outbox.json").exists());

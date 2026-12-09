@@ -7,6 +7,8 @@
 use chrono::NaiveDate;
 use clap::Subcommand;
 use oee_core::{day_result, Mode, Notice, Tracker};
+use oee_store::days::Days;
+use oee_store::publish::{Published, Publisher};
 use oee_store::settings::AppSettings;
 use oee_store::start::{parse_hhmm, planned_for, validate_start};
 use oee_store::store::Store;
@@ -129,12 +131,7 @@ pub(crate) fn open(ctx: &Context, writes: bool) -> Result<Open, CliError> {
 /// The minute the engine runs at for `date`: now if it is today, the end of
 /// the day for a past date, the start of the day for a future one.
 pub(crate) fn now_for(ctx: &Context, date: NaiveDate) -> u32 {
-    use std::cmp::Ordering::*;
-    match date.cmp(&ctx.now.date) {
-        Equal => ctx.now.minutes,
-        Less => 24 * 60,
-        Greater => 0,
-    }
+    ctx.now.minute_for(date)
 }
 
 fn require_today(ctx: &Context) -> Result<(), CliError> {
@@ -161,15 +158,40 @@ pub(crate) fn load_tracker(ctx: &Context, o: &Open) -> Result<(Tracker, Vec<Noti
     Ok(Tracker::resume_with_notices(record, o.settings.core, now_for(ctx, ctx.date)))
 }
 
-/// Save unless `--dry-run`. Returns whether anything was written.
-pub(crate) fn save(ctx: &Context, o: &Open, t: &Tracker) -> Result<bool, CliError> {
-    if ctx.dry_run {
-        return Ok(false);
+/// What a write did: whether the day was written, and what its team made of it.
+pub(crate) struct Saved {
+    pub(crate) written: bool,
+    team: Option<Value>,
+}
+
+impl Saved {
+    /// `notices` with the team notice, if any, at the end.
+    pub(crate) fn with_team(self, mut notices: Vec<Value>) -> Vec<Value> {
+        notices.extend(self.team);
+        notices
     }
-    o.store
-        .save_day(ctx.date, &t.record)
-        .map_err(|e| data_err(&format!("Couldn't save the day {}", ctx.date), e))?;
-    Ok(true)
+}
+
+fn days(o: &Open) -> Days {
+    Days::new(o.store.clone(), Publisher::new(env!("CARGO_PKG_VERSION")))
+}
+
+/// T-04: publish the day just written (or deleted) to its team, if any, with
+/// what else is owed (T-30), and say what happened to it. Never fails the command.
+fn tell_team(ctx: &Context, o: &Open, days: &Days) -> Option<Value> {
+    let done = days.publish(ctx.date, ctx.now, o.settings.core);
+    let own = &done.first()?.published;
+    (*own != Published::NoTeam).then(|| json!({ "type": "team", "code": own.code(), "message": own.message(ctx.date) }))
+}
+
+/// Save unless `--dry-run`, then tell the team.
+pub(crate) fn save(ctx: &Context, o: &Open, t: &Tracker) -> Result<Saved, CliError> {
+    if ctx.dry_run {
+        return Ok(Saved { written: false, team: None });
+    }
+    let days = days(o);
+    days.save(ctx.date, &t.record).map_err(|e| data_err(&format!("Couldn't save the day {}", ctx.date), e))?;
+    Ok(Saved { written: true, team: tell_team(ctx, o, &days) })
 }
 
 pub(crate) fn notices_json(n: &[Notice]) -> Vec<Value> {
@@ -260,7 +282,7 @@ fn start(ctx: &Context, at: Option<&str>) -> Result<Reply, CliError> {
     if let Some((code, message)) = source.notice() {
         notices.push(json!({ "type": "warning", "code": code, "message": message }));
     }
-    Ok(Reply { result: with_saved(state_json(ctx, &t), saved), notices })
+    Ok(Reply { result: with_saved(state_json(ctx, &t), saved.written), notices: saved.with_team(notices) })
 }
 
 fn status(ctx: &Context) -> Result<Reply, CliError> {
@@ -308,9 +330,9 @@ fn toggle(ctx: &Context, want: Want) -> Result<Reply, CliError> {
         };
         json!({ "minutes": s.minutes, "lost_blocks": s.lost_blocks, "message": message })
     });
-    let mut state = with_saved(state_json(ctx, &t), saved);
+    let mut state = with_saved(state_json(ctx, &t), saved.written);
     state["stopped"] = stopped.unwrap_or(Value::Null);
-    Ok(Reply { result: state, notices: notices_json(&notices) })
+    Ok(Reply { result: state, notices: saved.with_team(notices_json(&notices)) })
 }
 
 fn extend(ctx: &Context, to: &str) -> Result<Reply, CliError> {
@@ -327,7 +349,7 @@ fn extend(ctx: &Context, to: &str) -> Result<Reply, CliError> {
     }
     t.extend_to(end, ctx.now.minutes);
     let saved = save(ctx, &o, &t)?;
-    Ok(Reply { result: with_saved(state_json(ctx, &t), saved), notices: notices_json(&notices) })
+    Ok(Reply { result: with_saved(state_json(ctx, &t), saved.written), notices: saved.with_team(notices_json(&notices)) })
 }
 
 fn trim(ctx: &Context, from: &str) -> Result<Reply, CliError> {
@@ -343,7 +365,7 @@ fn trim(ctx: &Context, from: &str) -> Result<Reply, CliError> {
         return Err(CliError::new(Exit::Rule, code, format!("{e}.")));
     }
     let saved = save(ctx, &o, &t)?;
-    Ok(Reply { result: with_saved(state_json(ctx, &t), saved), notices: notices_json(&notices) })
+    Ok(Reply { result: with_saved(state_json(ctx, &t), saved.written), notices: saved.with_team(notices_json(&notices)) })
 }
 
 fn end(ctx: &Context) -> Result<Reply, CliError> {
@@ -356,7 +378,7 @@ fn end(ctx: &Context) -> Result<Reply, CliError> {
     }
     notices.extend(t.end_now(ctx.now.minutes));
     let saved = save(ctx, &o, &t)?;
-    Ok(Reply { result: with_saved(state_json(ctx, &t), saved), notices: notices_json(&notices) })
+    Ok(Reply { result: with_saved(state_json(ctx, &t), saved.written), notices: saved.with_team(notices_json(&notices)) })
 }
 
 fn finish(ctx: &Context) -> Result<Reply, CliError> {
@@ -365,9 +387,9 @@ fn finish(ctx: &Context) -> Result<Reply, CliError> {
     let defaulted = t.record.uncategorised().len();
     t.finalise();
     let saved = save(ctx, &o, &t)?;
-    let mut state = with_saved(state_json(ctx, &t), saved);
+    let mut state = with_saved(state_json(ctx, &t), saved.written);
     state["defaulted_to_system_down"] = json!(defaulted);
-    Ok(Reply { result: state, notices: notices_json(&notices) })
+    Ok(Reply { result: state, notices: saved.with_team(notices_json(&notices)) })
 }
 
 fn show(ctx: &Context) -> Result<Reply, CliError> {
@@ -435,8 +457,8 @@ fn delete(ctx: &Context) -> Result<Reply, CliError> {
     if ctx.dry_run {
         return Ok(Reply { result: json!({ "date": ctx.date.to_string(), "deleted": false, "saved": false }), notices: vec![] });
     }
-    o.store
-        .delete_day(ctx.date)
-        .map_err(|e| data_err(&format!("Couldn't delete the day {}", ctx.date), e))?;
-    Ok(Reply { result: json!({ "date": ctx.date.to_string(), "deleted": true, "saved": true }), notices: vec![] })
+    let days = days(&o);
+    days.delete(ctx.date).map_err(|e| data_err(&format!("Couldn't delete the day {}", ctx.date), e))?;
+    let saved = Saved { written: true, team: tell_team(ctx, &o, &days) };
+    Ok(Reply { result: json!({ "date": ctx.date.to_string(), "deleted": true, "saved": true }), notices: saved.with_team(vec![]) })
 }

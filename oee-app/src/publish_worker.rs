@@ -6,36 +6,31 @@
 //! and the outbox is never written twice at once by the app. Jobs that pile up
 //! while the folder is slow are merged: of several waiting to publish the same
 //! date, only the last runs.
+//!
+//! What a job does is up to `oee_store::days::Days` (T-30); this thread only
+//! decides when it runs.
 
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 
 use chrono::NaiveDate;
 use oee_core::Settings;
-use oee_store::publish::{self, Published, Publisher};
-use oee_store::store::Store;
+use oee_store::clock::Now;
+use oee_store::days::Days;
+pub use oee_store::days::Done;
+use oee_store::publish::Published;
 
 /// Work for the publishing thread.
 #[derive(Debug, Clone)]
 pub enum Job {
-    /// Publish one day (T-04). Its result comes back.
-    Day { date: NaiveDate, today: NaiveDate, now: u32, local: Settings },
-    /// Once per run: put right recent days left part-published (T-15).
-    Recent { today: NaiveDate, now: u32, local: Settings },
+    /// Publish one day (T-04), then what else is owed. Its result comes first.
+    Day { date: NaiveDate, now: Now, local: Settings },
+    /// Once per run: put right recent days left part-published (T-15), then what else is owed.
+    Recent { now: Now, local: Settings },
     /// Once a minute: recent days under new scoring rules (T-07), then the outbox.
-    Minute { today: NaiveDate, now: u32, local: Settings },
+    Minute { now: Now, local: Settings },
     /// Tests: answered once every job before it has run.
     #[cfg(test)]
     Flush(Sender<()>),
-}
-
-/// What publishing a day came to.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Done {
-    pub date: NaiveDate,
-    pub published: Published,
-    /// Published by the once-a-minute or catch-up work (the outbox, a rules
-    /// republish, recent days), not by a save the person made.
-    pub background: bool,
 }
 
 /// Which publishing results are worth a message, so one isn't repeated on
@@ -85,7 +80,7 @@ impl TeamNotices {
     }
 }
 
-/// Runs one job. The real one publishes through `oee_store::publish`; tests
+/// Runs one job. The real one publishes through `oee_store::days`; tests
 /// swap in a slow one.
 pub type Runner = Box<dyn FnMut(&Job) -> Vec<Done> + Send>;
 
@@ -95,13 +90,10 @@ pub struct PublishWorker {
 }
 
 impl PublishWorker {
-    /// A worker publishing from `store`, or one that does nothing without a store.
-    pub fn new(store: Option<&Store>, who: Publisher) -> Self {
-        match store {
-            Some(s) => {
-                let store = Store::new(s.root());
-                Self::with_runner(Box::new(move |job| run(&store, &who, job)))
-            }
+    /// A worker publishing `days`, or one that does nothing without them.
+    pub fn new(days: Option<Days>) -> Self {
+        match days {
+            Some(days) => Self::with_runner(Box::new(move |job| run(&days, job))),
             None => Self { jobs: None, done: None },
         }
     }
@@ -176,22 +168,13 @@ fn superseded(job: &Job, later: &[Job]) -> bool {
     })
 }
 
-fn run(store: &Store, who: &Publisher, job: &Job) -> Vec<Done> {
-    let background = |results: Vec<(NaiveDate, Published)>| {
-        results.into_iter().map(|(date, published)| Done { date, published, background: true }).collect::<Vec<_>>()
-    };
+fn run(days: &Days, job: &Job) -> Vec<Done> {
     match *job {
-        Job::Day { date, today, now, local } => {
-            vec![Done { date, published: publish::publish_day(store, date, today, now, local, who), background: false }]
-        }
-        Job::Recent { today, now, local } => background(publish::publish_recent(store, today, now, local, who)),
-        Job::Minute { today, now, local } => {
-            // Every result comes back, so a day the outbox publishes clears a
-            // couldn't-reach message (T-19).
-            let mut done = background(publish::republish_for_rules(store, today, now, local, who));
-            done.extend(background(publish::flush_outbox(store, today, now, local, who)));
-            done
-        }
+        Job::Day { date, now, local } => days.publish(date, now, local),
+        Job::Recent { now, local } => days.catch_up(now, local, true),
+        // Every result comes back, so a day the outbox publishes clears a
+        // couldn't-reach message (T-19).
+        Job::Minute { now, local } => days.catch_up(now, local, false),
         #[cfg(test)]
         Job::Flush(_) => Vec::new(),
     }
@@ -207,7 +190,7 @@ mod tests {
     }
 
     fn day(d: u32, now: u32) -> Job {
-        Job::Day { date: date(d), today: date(11), now, local: Settings::default() }
+        Job::Day { date: date(d), now: Now { date: date(11), minutes: now }, local: Settings::default() }
     }
 
     #[test]
@@ -223,7 +206,7 @@ mod tests {
             assert_eq!(*b.lock().unwrap(), 1, "two jobs at once");
             let _ = r.lock().unwrap().recv();
             let Job::Day { date, now, .. } = *job else { unreachable!() };
-            log.lock().unwrap().push((date, now));
+            log.lock().unwrap().push((date, now.minutes));
             *b.lock().unwrap() -= 1;
             vec![Done { date, published: Published::NoTeam, background: false }]
         }));
@@ -317,7 +300,7 @@ mod tests {
 
     #[test]
     fn without_a_data_folder_nothing_runs() {
-        let w = PublishWorker::new(None, Publisher::new("test"));
+        let w = PublishWorker::new(None);
         w.send(day(10, 600));
         w.wait();
         assert!(w.take().is_empty());
