@@ -147,6 +147,7 @@ sequenceDiagram
 ```
 
 - **There is no Save button for days.** At the end of each frame the app compares the record with the last text it saved (`save_if_changed`) and writes if they differ. The calendar works the same way.
+- **Every day is saved through `oee_store::days::Days`** (T-30): `save` or `delete` writes the file on the window's thread, and `publish` (the day, then a rules republish and the outbox) runs on the publishing thread. The app decides when; `Days` decides what and in which order.
 - **A day file the app can't read is never saved over.** If it is today's, Start day is not offered until the file is repaired or moved aside.
 - **A past day** you open is a second in-memory copy (`PastDay`), saved the same way (`save_past_day_if_changed`).
 - **The mini widget has no data of its own.** It reads and changes the same `Tracker`.
@@ -174,7 +175,7 @@ sequenceDiagram
     C-->>G: one line of JSON and an exit code
 ```
 
-That sequence is for day and block commands. Reports read many days and write nothing. `calendar` and `settings` commands change their own file. `data seed` and `data reset` clear the folder. `sim run` works in a private temporary folder.
+Day and block writes save through `oee_store::days::Days`, as the app does, then publish the day to its team straight away and add a `team` notice. That sequence is for day and block commands. Reports read many days and write nothing. `calendar` and `settings` commands change their own file. `data seed` and `data reset` clear the folder. `sim run` works in a private temporary folder.
 
 Because the clock is an input (`--now`), the same files and command give the same result.
 
@@ -207,5 +208,7 @@ These come from reading the code. None has been reproduced in the running app.
 | A block or scoring rule | `oee-core` | Past days are rebuilt under the new rule |
 | What a day stores | `DayRecord` in `timeline.rs` | Give new fields a default; raise `FORMAT_VERSION` only if the layout changes |
 | A new saved file | `store.rs` | `clear`, `is_empty` and `check.rs` |
+| A week figure (Week tab and `report week`) | `oee-store/src/weekly.rs` | Wording stays in each caller ([ADR 0001](adr/0001-weekly-is-the-shared-week-seam.md)) |
+| Saving or publishing a day | `oee-store/src/days.rs` | The app's publishing thread (`publish_worker.rs`) only decides when |
 | A screen | `oee-app` | Save through the existing helpers |
 | A command | `oee-cli` | `catalogue.rs` and `CLI_API.md` |

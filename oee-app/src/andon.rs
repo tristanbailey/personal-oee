@@ -125,36 +125,53 @@ pub enum Tone {
     Neutral,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToggleButton {
-    pub label: &'static str,
+    pub label: String,
     pub tone: Tone,
     /// `None` means the button is shown but disabled.
     pub action: Option<ToggleAction>,
 }
 
-/// D-17: the full-width button for each mode.
-pub fn toggle_button(mode: Mode) -> ToggleButton {
+/// D-65: the minutes Extend would add to the day (`Tracker::extended_end`):
+/// one cycle time, more when the day ends part-way through a block, and 0
+/// once it ends at midnight.
+pub fn extend_minutes(t: &Tracker) -> u32 {
+    t.extended_end() - t.record.end
+}
+
+/// D-65: the Extend button's words, e.g. "Extend 30 min" on a 30-minute day.
+pub fn extend_label(minutes: u32) -> String {
+    if minutes == 0 {
+        "The day ends at midnight".into()
+    } else {
+        format!("Extend {minutes} min")
+    }
+}
+
+/// D-17: the full-width button for each mode. `extend_minutes` is what
+/// Extend would add (see `extend_minutes`); at 0 the button is disabled.
+pub fn toggle_button(mode: Mode, extend_minutes: u32) -> ToggleButton {
     match mode {
         Mode::Work => ToggleButton {
-            label: "Stop work",
+            label: "Stop work".into(),
             tone: Tone::Red,
             action: Some(ToggleAction::ToggleDowntime),
         },
         Mode::Downtime { .. } => ToggleButton {
-            label: "Back to work",
+            label: "Back to work".into(),
             tone: Tone::Green,
             action: Some(ToggleAction::ToggleDowntime),
         },
         Mode::Planned { .. } => ToggleButton {
-            label: "Planned downtime",
+            label: "Planned downtime".into(),
             tone: Tone::Neutral,
             action: None,
         },
         Mode::Ended => ToggleButton {
-            label: "Extend 20 min",
+            label: extend_label(extend_minutes),
             tone: Tone::Neutral,
-            action: Some(ToggleAction::Extend),
+            action: (extend_minutes > 0).then_some(ToggleAction::Extend),
         },
     }
 }
@@ -273,34 +290,41 @@ mod tests {
 
     #[test]
     fn toggle_button_matches_each_mode() {
-        let b = toggle_button(Mode::Work);
+        let b = toggle_button(Mode::Work, 20);
         assert_eq!(
-            (b.label, b.tone, b.action),
+            (b.label.as_str(), b.tone, b.action),
             (
                 "Stop work",
                 Tone::Red,
                 Some(ToggleAction::ToggleDowntime)
             )
         );
-        let b = toggle_button(Mode::Downtime { since: 600 });
+        let b = toggle_button(Mode::Downtime { since: 600 }, 20);
         assert_eq!(
-            (b.label, b.tone, b.action),
+            (b.label.as_str(), b.tone, b.action),
             (
                 "Back to work",
                 Tone::Green,
                 Some(ToggleAction::ToggleDowntime)
             )
         );
-        let b = toggle_button(Mode::Planned {
-            kind: PlannedKind::Break,
-            until: 780,
-        });
-        assert_eq!((b.label, b.action), ("Planned downtime", None));
-        let b = toggle_button(Mode::Ended);
+        let b = toggle_button(
+            Mode::Planned {
+                kind: PlannedKind::Break,
+                until: 780,
+            },
+            20,
+        );
+        assert_eq!((b.label.as_str(), b.action), ("Planned downtime", None));
+        let b = toggle_button(Mode::Ended, 20);
         assert_eq!(
-            (b.label, b.action),
+            (b.label.as_str(), b.action),
             ("Extend 20 min", Some(ToggleAction::Extend))
         );
+        // D-65: Extend says how much it adds, and can't pass midnight.
+        assert_eq!(toggle_button(Mode::Ended, 40).label, "Extend 40 min");
+        let b = toggle_button(Mode::Ended, 0);
+        assert_eq!((b.label.as_str(), b.action), ("The day ends at midnight", None));
     }
 
     #[test]

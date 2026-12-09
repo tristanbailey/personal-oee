@@ -25,6 +25,17 @@ impl Now {
             minutes: t.hour() * 60 + t.minute(),
         }
     }
+
+    /// The minute a day on `date` is taken at: now if it is today, the end of
+    /// the day for a past date, the start of the day for a future one.
+    pub fn minute_for(&self, date: NaiveDate) -> u32 {
+        use std::cmp::Ordering::*;
+        match date.cmp(&self.date) {
+            Equal => self.minutes,
+            Less => 24 * 60,
+            Greater => 0,
+        }
+    }
 }
 
 /// The time to use: `flag` beats `env`, which beats the system clock.

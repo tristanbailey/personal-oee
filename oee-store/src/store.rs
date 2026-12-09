@@ -15,6 +15,7 @@ use crate::settings::AppSettings;
 use crate::tabs::UiState;
 use serde::{de::DeserializeOwned, Serialize};
 
+#[derive(Debug, Clone)]
 pub struct Store {
     root: PathBuf,
 }

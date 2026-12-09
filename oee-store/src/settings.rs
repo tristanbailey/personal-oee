@@ -139,6 +139,19 @@ impl SettingsForm {
         }
     }
 
+    /// D-63 (FR-046a): the most points possible in a normal day from the start,
+    /// finish and cycle time as typed, and whether the typed target is above it.
+    /// `None` while those three fields don't parse. A target above the most is
+    /// warned about, never refused: `parse` still saves it.
+    pub fn reach(&self) -> Option<(u32, bool)> {
+        let default_start = parse_hhmm(&self.start)?;
+        let default_end = parse_hhmm(&self.end)?;
+        let cycle_minutes: u32 = self.cycle.trim().parse().ok().filter(|c| *c > 0)?;
+        let most = Settings { default_start, default_end, cycle_minutes, ..Settings::default() }.max_points();
+        let above = self.target.trim().parse::<u32>().is_ok_and(|t| t > most);
+        Some((most, above))
+    }
+
     /// Check every field and build the settings. Nothing changes on error.
     pub fn parse(&self) -> Result<AppSettings, String> {
         let time = "Enter times as HH:MM, for example 09:00.";
@@ -240,6 +253,25 @@ mod tests {
             f.cycle = bad.into();
             assert!(f.parse().unwrap_err().starts_with("The cycle time must be"), "{bad}");
         }
+    }
+
+    #[test]
+    fn the_most_possible_follows_the_fields_and_an_unreachable_target_still_saves() {
+        let mut f = form();
+        assert_eq!(f.reach(), Some((26, false)));
+        f.target = "26".into();
+        assert_eq!(f.reach(), Some((26, false)));
+        assert_eq!(f.parse().unwrap().core.base_target, 26);
+
+        f.target = "20".into();
+        f.cycle = "40".into();
+        assert_eq!(f.reach(), Some((13, true)));
+        // Warned about, not refused.
+        let s = f.parse().unwrap();
+        assert_eq!((s.core.cycle_minutes, s.core.base_target), (40, 20));
+
+        f.end = "nope".into();
+        assert_eq!(f.reach(), None);
     }
 
     #[test]

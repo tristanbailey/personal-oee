@@ -323,7 +323,7 @@ fn saving_a_day_publishes_it_and_editing_yesterday_raises_the_revision() {
     assert!(first["revision"].as_u64().unwrap() >= 2);
     assert!(first.get("notes").is_none());
 
-    // The next day, yesterday is corrected: the team copy changes.
+    // The next day, yesterday is corrected: its summary changes.
     let before = first["revision"].as_u64().unwrap();
     let v = s.ok("ana", "2027-01-05T09:00", &["--date", "2027-01-04", "block", "categorise", "--blocks", "10:00..10:20", "--category", "idle"]);
     assert_eq!(team_notice(&v)["code"], "published");
@@ -334,7 +334,7 @@ fn saving_a_day_publishes_it_and_editing_yesterday_raises_the_revision() {
 }
 
 #[test]
-fn editing_a_day_outside_the_edit_window_says_the_team_copy_is_locked() {
+fn editing_a_day_outside_the_edit_window_says_its_summary_is_locked() {
     let s = Sandbox::new("locked");
     let a = s.shared("team-a");
     s.ok("ana", MON, &["team", "create", "--folder", &a, "--name", "Team A", "--as", "Ana"]);

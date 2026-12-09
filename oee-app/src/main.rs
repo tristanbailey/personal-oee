@@ -29,6 +29,8 @@ use eframe::egui;
 use oee_core::{
     day_result, Mode, Notice, Tracker,
 };
+use oee_store::clock::Now;
+use oee_store::days::{Days, SaveError};
 use oee_store::{start, store, tabs};
 use settings::ShortcutExt;
 
@@ -45,6 +47,8 @@ struct App {
     tracker: Option<Tracker>,
     messages: Vec<String>,
     store: Option<store::Store>,
+    /// Saving days and publishing them (T-30), on the same folder as `store`.
+    days: Option<Days>,
     /// Held while the app is open, so the command-line tool doesn't write underneath it (C-11).
     lock: Option<oee_store::lock::Lock>,
     /// The mini widget (D-57) is showing.
@@ -174,15 +178,16 @@ impl App {
 
     fn open(store: Option<store::Store>, today: NaiveDate, now: u32) -> Self {
         let tab = store.as_ref().map(|s| s.load_ui().tab).unwrap_or_default();
-        let publishing = publish_worker::PublishWorker::new(
-            store.as_ref(),
-            oee_store::publish::Publisher::new(env!("CARGO_PKG_VERSION")),
-        );
+        let days = store
+            .as_ref()
+            .map(|s| Days::new(s.clone(), oee_store::publish::Publisher::new(env!("CARGO_PKG_VERSION"))));
+        let publishing = publish_worker::PublishWorker::new(days.clone());
         let mut app = Self {
             tracker: None,
             messages: Vec::new(),
             selection: bulk::Selection::default(),
             store,
+            days,
             lock: None,
             mini_open: false,
             unreadable: None,
@@ -353,26 +358,25 @@ impl App {
 
     /// Save edits made to the past day being viewed.
     fn save_past_day_if_changed(&mut self) {
-        let (Some(store), Some(pd)) = (&self.store, self.past_day.as_mut()) else {
+        let (Some(days), Some(pd)) = (&self.days, self.past_day.as_mut()) else {
             return;
         };
         let Some(json) = pd.pending_save() else { return };
         let Some(record) = &pd.record else { return };
-        if let Err(e) = store.load_day(pd.date) {
-            // The edit stays unsaved and is retried; say so once.
-            let msg = format!("Couldn't read that day, so the app won't save over it: {e}");
-            if self.messages.last() != Some(&msg) {
-                self.push_message(msg);
-            }
-            return;
-        }
-        match store.save_day(pd.date, record) {
+        match days.save(pd.date, record) {
             Ok(()) => {
                 pd.last_saved = json;
                 let date = pd.date;
                 self.publish(date);
             }
-            Err(e) => {
+            Err(SaveError::Unreadable(e)) => {
+                // The edit stays unsaved and is retried; say so once.
+                let msg = format!("Couldn't read that day, so the app won't save over it: {e}");
+                if self.messages.last() != Some(&msg) {
+                    self.push_message(msg);
+                }
+            }
+            Err(SaveError::Write(e)) => {
                 let msg = format!("Couldn't save: {e}");
                 self.push_message(msg);
             }
@@ -382,15 +386,15 @@ impl App {
     /// T-04: publish `date` to its team. T-18: handed to the publishing
     /// thread; the result is picked up by [`App::take_published`].
     fn publish(&mut self, date: NaiveDate) {
-        self.publishing.send(publish_worker::Job::Day {
-            date,
-            today: Local::now().date_naive(),
-            now: self.now,
-            local: self.settings.core,
-        });
+        self.publishing.send(publish_worker::Job::Day { date, now: self.publish_clock(), local: self.settings.core });
     }
 
-    /// Results from the publishing thread. Says so only when the team copy
+    /// The clock publishing goes by: the date now, and this frame's minute.
+    fn publish_clock(&self) -> Now {
+        Now { date: Local::now().date_naive(), minutes: self.now }
+    }
+
+    /// Results from the publishing thread. Says so only when the summary
     /// wasn't updated, once until publishing works again (T-19).
     fn take_published(&mut self) {
         for done in self.publishing.take() {
@@ -518,20 +522,22 @@ impl App {
     fn publish_periodically(&mut self) {
         use publish_worker::Job;
         self.take_published();
-        let (today, now, local) = (Local::now().date_naive(), self.now, self.settings.core);
+        let (now, local) = (self.publish_clock(), self.settings.core);
         if !self.caught_up {
             // T-15: once per run, put right recent days left part-published.
             self.caught_up = true;
-            self.publishing.send(Job::Recent { today, now, local });
+            self.publishing.send(Job::Recent { now, local });
         }
         if self.last_publish.elapsed() < std::time::Duration::from_secs(60) {
             return;
         }
         self.last_publish = std::time::Instant::now();
-        // T-07: recent days under new scoring rules (once per version), then the outbox.
-        self.publishing.send(Job::Minute { today, now, local });
+        // Today's totals so far, then recent days under new scoring rules
+        // (once per version, T-07) and the outbox; with no day running, just those.
         if self.tracker.is_some() && self.unreadable.is_none() {
             self.publish(self.today);
+        } else {
+            self.publishing.send(Job::Minute { now, local });
         }
     }
 
@@ -625,7 +631,7 @@ impl App {
 
     /// Write the day if anything changed since the last write.
     fn save_if_changed(&mut self) {
-        let (Some(store), Some(t)) = (&self.store, &self.tracker) else {
+        let (Some(days), Some(t)) = (&self.days, &self.tracker) else {
             return;
         };
         let Ok(json) = serde_json::to_string(&t.record) else {
@@ -634,17 +640,14 @@ impl App {
         if json == self.last_saved {
             return;
         }
-        // D-62: never replace a file the app can't read.
-        if let Err(e) = store.load_day(self.today) {
-            self.mark_unreadable(e.to_string());
-            return;
-        }
-        match store.save_day(self.today, &t.record) {
+        match days.save(self.today, &t.record) {
             Ok(()) => {
                 self.last_saved = json;
                 self.publish(self.today);
             }
-            Err(e) => self.messages.push(format!("Couldn't save: {e}")),
+            // D-62: never replace a file the app can't read.
+            Err(SaveError::Unreadable(e)) => self.mark_unreadable(e.to_string()),
+            Err(SaveError::Write(e)) => self.messages.push(format!("Couldn't save: {e}")),
         }
     }
 
@@ -830,12 +833,11 @@ impl eframe::App for App {
                 self.mini_open = false;
             }
             match act {
-                Some(mini::Action::Toggle) => match self.tracker.as_ref().map(|t| andon::toggle_button(t.mode()).action) {
+                Some(mini::Action::Toggle) => match self.tracker.as_ref().map(|t| andon::toggle_button(t.mode(), andon::extend_minutes(t)).action) {
                     Some(Some(andon::ToggleAction::ToggleDowntime)) => self.toggle_downtime(now),
                     Some(Some(andon::ToggleAction::Extend)) => {
                         if let Some(t) = self.tracker.as_mut() {
-                            let end = t.record.end + 20;
-                            t.extend_to(end, now);
+                            t.extend_one_block(now);
                         }
                     }
                     _ => {}
@@ -904,10 +906,7 @@ impl eframe::App for App {
                 let review = week_screen::over_capacity_rows(all, today, now_min, &core);
                 let trend = trends_screen::series(all, today, now_min, &core, range);
                 // The streak looks back over every saved week, not just the chart's range.
-                let streak = goal.map_or(0, |g| {
-                    let every = trends_screen::series_from(all, NaiveDate::MIN, today, now_min, &core);
-                    oee_core::goal_streak(&every, g, week_screen::week_start(today))
-                });
+                let streak = goal.map_or(0, |g| oee_store::weekly::streak(all, today, now_min, &core, g));
                 (Some(view), review, trend, streak)
             } else {
                 (None, Vec::new(), Vec::new(), 0)
@@ -944,6 +943,8 @@ impl eframe::App for App {
                             trends_screen::show(ui, &mut self.trend_range, &trend, today, goal);
                             ui.add_space(10.0);
                             open_date = week_screen::show_review(ui, &review).or(open_date);
+                            ui.add_space(10.0);
+                            week_screen::show_waterfall(ui, v.waterfall.as_ref());
                         });
                     }
                 }
@@ -1019,7 +1020,7 @@ impl eframe::App for App {
             ui.label(andon::sub_line(self.tracker.as_ref(), now));
             ui.add_space(4.0);
             if let Some(t) = &self.tracker {
-                pressed = andon::big_toggle(ui, andon::toggle_button(t.mode()));
+                pressed = andon::big_toggle(ui, andon::toggle_button(t.mode(), andon::extend_minutes(t)));
             }
             ui.add_space(4.0);
         });
@@ -1028,8 +1029,7 @@ impl eframe::App for App {
             Some(andon::ToggleAction::ToggleDowntime) => self.toggle_downtime(now),
             Some(andon::ToggleAction::Extend) => {
                 if let Some(t) = self.tracker.as_mut() {
-                    let end = t.record.end + 20;
-                    t.extend_to(end, now);
+                    t.extend_one_block(now);
                 }
             }
             None => {}
@@ -1140,7 +1140,10 @@ impl eframe::App for App {
                 ui.add_space(8.0);
                 // D-27: end-of-day controls.
                 ui.horizontal(|ui| {
-                    extend = ui.button("Extend 20 min").clicked();
+                    let more = andon::extend_minutes(t);
+                    extend = ui
+                        .add_enabled(more > 0, egui::Button::new(andon::extend_label(more)))
+                        .clicked();
                     if !ended {
                         end_now = ui.button("End day now").clicked();
                     }
@@ -1157,8 +1160,7 @@ impl eframe::App for App {
                 });
             });
             if extend {
-                let end = t.record.end + 20;
-                t.extend_to(end, now);
+                t.extend_one_block(now);
             }
             if trim {
                 match start::parse_hhmm(&self.trim_input) {
@@ -1313,6 +1315,9 @@ mod tests {
         let warning = app.team_form.plan.as_ref().expect("a plan").warning();
         assert!(warning.contains("from Team A to Team B from tomorrow"), "{warning}");
         assert!(warning.contains("Today and earlier days stay with Team A"), "{warning}");
+        // T-Q12: the old team's days can still be edited inside its edit window.
+        assert!(warning.contains("You can still change them until its edit window locks them"), "{warning}");
+        assert!(!warning.contains("no longer"), "{warning}");
         // Nothing changes until the warning is confirmed.
         assert!(store::Store::new(&data).load_memberships().unwrap().pending(today).is_none());
 
@@ -1431,10 +1436,9 @@ mod tests {
         app.tracker = Some(Tracker::start_day(hm(9, 0), vec![], Settings::default()));
         app.save_if_changed();
         app.finish_publishing();
-        // Its team copy left at 10:00, as if published during the day.
-        let s = store::Store::new(&data);
-        let who = oee_store::publish::Publisher::new("test");
-        oee_store::publish::publish_day(&s, yesterday, yesterday, hm(10, 0), Settings::default(), &who);
+        // Its summary left at 10:00, as if published during the day.
+        let days = Days::new(store::Store::new(&data), oee_store::publish::Publisher::new("test"));
+        days.publish(yesterday, Now { date: yesterday, minutes: hm(10, 0) }, Settings::default());
         let file = shared.join("members/ana-1/days").join(format!("{yesterday}.json"));
         let points = |f: &std::path::Path| -> u64 {
             let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(f).unwrap()).unwrap();
@@ -1449,6 +1453,37 @@ mod tests {
     }
 
     #[test]
+    fn a_day_the_outbox_publishes_lets_the_folder_message_come_back() {
+        // No day running (a Saturday, say): only a past day is published.
+        let today = Local::now().date_naive();
+        let friday = today - chrono::Duration::days(1);
+        let (data, shared) = in_a_team("outbox-message", today - chrono::Duration::days(30));
+        store::Store::new(&data).save_day(friday, &oee_core::DayRecord::new(hm(9, 0), hm(17, 40), vec![])).unwrap();
+        let mut app = App::open(Some(store::Store::new(&data)), today, hm(10, 0));
+        let away = shared.with_extension("away");
+        let reach = |app: &App| app.messages.iter().filter(|m| m.starts_with("Couldn't reach Team A's folder")).count();
+
+        // The folder is away: editing Friday says so, and Friday waits in the outbox.
+        std::fs::rename(&shared, &away).unwrap();
+        app.publish(friday);
+        app.finish_publishing();
+        assert_eq!(reach(&app), 1, "{:?}", app.messages);
+
+        // It's back: the once-a-minute work publishes Friday from the outbox.
+        std::fs::rename(&away, &shared).unwrap();
+        app.publishing.send(publish_worker::Job::Minute { now: Now { date: today, minutes: hm(10, 1) }, local: app.settings.core });
+        app.finish_publishing();
+        assert!(shared.join("members/ana-1/days").join(format!("{friday}.json")).exists());
+
+        // Away again, and Friday is edited again: said again.
+        std::fs::rename(&shared, &away).unwrap();
+        app.publish(friday);
+        app.finish_publishing();
+        assert_eq!(reach(&app), 2, "{:?}", app.messages);
+        let _ = std::fs::remove_dir_all(data.parent().unwrap());
+    }
+
+    #[test]
     fn saving_today_publishes_it_to_the_team() {
         let today = Local::now().date_naive();
         let (data, shared) = in_a_team("publish-today", today - chrono::Duration::days(30));
@@ -1458,13 +1493,13 @@ mod tests {
         app.save_if_changed();
         app.finish_publishing();
         let file = shared.join("members/ana-1/days").join(format!("{today}.json"));
-        assert!(file.exists(), "no team copy at {}", file.display());
+        assert!(file.exists(), "no summary at {}", file.display());
         assert!(app.messages.iter().all(|m| !m.contains("Team A")), "{:?}", app.messages);
         let _ = std::fs::remove_dir_all(data.parent().unwrap());
     }
 
     #[test]
-    fn editing_a_day_older_than_the_edit_window_says_the_team_copy_is_locked() {
+    fn editing_a_day_older_than_the_edit_window_says_its_summary_is_locked() {
         let today = Local::now().date_naive();
         let old = today - chrono::Duration::days(20);
         let (data, shared) = in_a_team("publish-locked", old - chrono::Duration::days(1));
@@ -1476,13 +1511,32 @@ mod tests {
         pd.record.as_mut().unwrap().add_downtime(hm(10, 0), hm(10, 40));
         app.save_past_day_if_changed();
         app.finish_publishing();
-        assert!(app.messages.iter().any(|m| m.contains("locked")), "{:?}", app.messages);
+        assert!(app.messages.iter().any(|m| m.ends_with("saved here, but its summary is locked.")), "{:?}", app.messages);
         assert!(!shared.join("members/ana-1/days").join(format!("{old}.json")).exists());
         // Saying it once is enough.
         let count = app.messages.len();
         app.publish(old);
         app.finish_publishing();
         assert_eq!(app.messages.len(), count);
+        let _ = std::fs::remove_dir_all(data.parent().unwrap());
+    }
+
+    #[test]
+    fn editing_a_past_day_publishes_the_edit_to_the_team() {
+        let today = Local::now().date_naive();
+        let past = today - chrono::Duration::days(3);
+        let (data, shared) = in_a_team("publish-past", past - chrono::Duration::days(1));
+        store::Store::new(&data).save_day(past, &oee_core::DayRecord::new(hm(9, 0), hm(17, 40), vec![])).unwrap();
+        let mut app = App::open(Some(store::Store::new(&data)), today, hm(10, 0));
+        app.open_day(past);
+        let pd = app.past_day.as_mut().unwrap();
+        pd.record.as_mut().unwrap().add_downtime(hm(10, 0), hm(10, 40));
+        app.save_past_day_if_changed();
+        app.finish_publishing();
+        let file = shared.join("members/ana-1/days").join(format!("{past}.json"));
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        // The whole day, less the two lost blocks.
+        assert_eq!(v["inputs"]["work_points"], 24);
         let _ = std::fs::remove_dir_all(data.parent().unwrap());
     }
 

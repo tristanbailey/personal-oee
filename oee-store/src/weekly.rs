@@ -1,9 +1,9 @@
 //! Weekly figures built from saved days (FR-051 to FR-053, FR-043): shared by
 //! the Week tab and the command-line tool so both give the same numbers.
 
-use chrono::{Datelike, Duration, NaiveDate};
+use chrono::{Datelike, Duration, NaiveDate, Weekday};
 use oee_core::{
-    day_result, over_capacity_days, week_report, weekly_series, DayInputs, DayRecord, DayResult,
+    day_result, goal_streak, over_capacity_days, week_report, weekly_series, DayInputs, DayRecord, DayResult,
     Settings, WeekPoint, WeekReport,
 };
 
@@ -66,6 +66,39 @@ pub fn series_from(
             .filter(|(date, _)| week_start(*date) >= first && *date <= today)
             .map(|(date, r)| (week_start(*date), Some(day_inputs(r, *date == today, now, settings)))),
     )
+}
+
+/// The days a week's table shows: Monday to Friday always, Saturday and
+/// Sunday only when something was logged.
+pub fn table_days(days: &[(NaiveDate, Option<DayRecord>)]) -> Vec<&(NaiveDate, Option<DayRecord>)> {
+    days.iter()
+        .filter(|(date, r)| r.is_some() || !matches!(date.weekday(), Weekday::Sat | Weekday::Sun))
+        .collect()
+}
+
+/// Rework in minutes: each day's rework blocks times that day's own cycle time.
+pub fn rework_minutes(
+    days: &[(NaiveDate, Option<DayRecord>)],
+    today: NaiveDate,
+    now: u32,
+    settings: &Settings,
+) -> u32 {
+    days.iter()
+        .filter_map(|(date, r)| r.as_ref().map(|r| day_inputs(r, *date == today, now, settings).rework_points * r.cycle_minutes))
+        .sum()
+}
+
+/// FR-054: the Streak, the weeks in a row up to this one that met the weekly
+/// OEE goal of `goal_percent`. Looks back over every saved week.
+pub fn streak(
+    all_days: &[(NaiveDate, DayRecord)],
+    today: NaiveDate,
+    now: u32,
+    settings: &Settings,
+    goal_percent: u32,
+) -> u32 {
+    let every = series_from(all_days, NaiveDate::MIN, today, now, settings);
+    goal_streak(&every, goal_percent, week_start(today))
 }
 
 /// The Monday of the oldest week in a chart of `weeks` weeks ending at `current_monday`.
@@ -158,6 +191,53 @@ mod tests {
         assert_eq!(s.iter().map(|p| (p.week, p.days_counted)).collect::<Vec<_>>(), vec![(d(19), 2), (d(26), 1)]);
         let s = series_from(&all, d(26), d(30), hm(12, 0), &Settings::default());
         assert_eq!(s.len(), 1);
+    }
+
+    #[test]
+    fn the_table_shows_weekdays_always_and_the_weekend_only_when_logged() {
+        // Mon 26 Oct to Sun 1 Nov, with only Wednesday and Sunday logged.
+        let week: Vec<(NaiveDate, Option<DayRecord>)> = (0..7)
+            .map(|i| {
+                let date = d(26) + Duration::days(i);
+                (date, [2, 6].contains(&i).then(rec))
+            })
+            .collect();
+        let shown: Vec<NaiveDate> = table_days(&week).into_iter().map(|(date, _)| *date).collect();
+        let sunday = NaiveDate::from_ymd_opt(2026, 11, 1).unwrap();
+        assert_eq!(shown, vec![d(26), d(27), d(28), d(29), d(30), sunday]);
+    }
+
+    #[test]
+    fn rework_minutes_use_each_days_own_cycle_time() {
+        let mut twenty = rec();
+        twenty.set_rework(hm(9, 0), true).unwrap();
+        let mut forty = rec();
+        forty.cycle_minutes = 40;
+        forty.set_rework(hm(9, 0), true).unwrap();
+        let days = vec![(d(26), Some(twenty)), (d(27), Some(forty)), (d(28), None)];
+        assert_eq!(rework_minutes(&days, d(30), hm(12, 0), &Settings::default()), 60);
+    }
+
+    #[test]
+    fn the_streak_counts_met_weeks_back_from_this_one() {
+        // Six hours lost: well under an 85% goal.
+        let mut poor = rec();
+        poor.add_downtime(hm(9, 0), hm(15, 0));
+        let all = vec![(d(5), rec()), (d(12), poor), (d(19), rec()), (d(20), rec())];
+        let settings = Settings::default();
+        // The week of the 19th met it; the 12th broke the run.
+        assert_eq!(streak(&all, d(21), hm(12, 0), &settings, 85), 1);
+        // This week (the 26th) not met yet is unfinished, so it doesn't break the run.
+        let mut with_this_week = all.clone();
+        with_this_week.push((d(26), poor_day()));
+        assert_eq!(streak(&with_this_week, d(27), hm(12, 0), &settings, 85), 1);
+        assert_eq!(streak(&[], d(27), hm(12, 0), &settings, 85), 0);
+    }
+
+    fn poor_day() -> DayRecord {
+        let mut r = rec();
+        r.add_downtime(hm(9, 0), hm(15, 0));
+        r
     }
 
     #[test]

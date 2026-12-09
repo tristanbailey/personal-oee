@@ -112,3 +112,38 @@ fn a_cycle_time_read_from_a_file_is_clamped_to_5_to_100() {
     let s: Settings = serde_json::from_str(r#"{"default_start":540,"default_end":1060,"base_target":20,"cycle_minutes":0}"#).unwrap();
     assert_eq!(s.cycle_minutes, 5);
 }
+
+#[test]
+fn extend_adds_one_block_of_the_days_own_cycle_time() {
+    let mut t = Tracker::start_day(hm(9, 0), vec![], thirty());
+    t.tick(hm(18, 5));
+    assert_eq!(t.extend_one_block(hm(18, 5)), hm(18, 30));
+    assert_eq!(t.record.end, hm(18, 30));
+    assert_eq!(t.record.slot_count(), 19);
+    assert_eq!(t.record.end - t.record.start, 19 * 30, "no part-block left over");
+    assert_eq!(t.mode(), oee_core::Mode::Work, "the day reopens");
+}
+
+#[test]
+fn extend_rounds_a_day_with_a_part_block_up_to_a_whole_block() {
+    // 09:00–17:50 at 30 minutes is 17 blocks and 20 minutes over, which the
+    // grid header shows as "+ 20 min". At least 30 more minutes, rounded up
+    // to a whole block, is 09:00–18:30: 19 blocks.
+    let mut r = Tracker::start_day(hm(9, 0), vec![], thirty()).record;
+    r.end = hm(17, 50);
+    let mut t = Tracker::resume(r, thirty(), hm(18, 0));
+    assert_eq!(t.extend_one_block(hm(18, 0)), hm(18, 30));
+    assert_eq!(t.record.slot_count(), 19);
+    assert_eq!((t.record.end - t.record.start) % 30, 0);
+}
+
+#[test]
+fn extend_never_goes_past_midnight() {
+    let late = Settings { cycle_minutes: 100, default_start: hm(7, 0), default_end: hm(23, 40), ..Settings::default() };
+    let mut t = Tracker::start_day(hm(7, 0), vec![], late);
+    t.tick(hm(23, 45));
+    // 23:40 plus 100 minutes would be 25:20.
+    assert_eq!(t.extend_one_block(hm(23, 45)), hm(24, 0));
+    assert_eq!(t.extended_end(), hm(24, 0), "nothing left to add");
+    assert_eq!(t.extend_one_block(hm(23, 50)), hm(24, 0));
+}

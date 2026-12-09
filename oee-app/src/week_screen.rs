@@ -2,14 +2,13 @@
 
 use chrono::{Duration, NaiveDate};
 use eframe::egui::{self, Color32, RichText};
-use oee_core::{
-    day_result, over_capacity_days, DayInputs, DayRecord, DayStatus, LostCategory, Metrics, Settings,
-};
+use oee_core::{day_result, waterfall, DayInputs, DayRecord, DayStatus, LostCategory, Metrics, Settings, StepKind};
 
 use crate::theme;
 use crate::tiles::{pct, week_tiles, Tile};
 
 pub use oee_store::weekly::{day_inputs, next_week, prev_week, report, week_start, working_days};
+use oee_store::weekly::{over_capacity, rework_minutes, table_days};
 
 /// "19 Oct – 25 Oct" for the week starting on `monday`.
 pub fn title(monday: NaiveDate) -> String {
@@ -98,10 +97,6 @@ fn row_values(m: &Metrics) -> [String; 4] {
 }
 
 /// Mon to Fri always; Sat and Sun only when they have a record.
-fn shown(i: usize, record: &Option<DayRecord>) -> bool {
-    i < 5 || record.is_some()
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BarKind {
     Lost,
@@ -121,15 +116,15 @@ pub struct Bar {
 }
 
 /// FR-042: minutes lost per category, then the Rework block count. Category bars
-/// are scaled to the largest; the Rework bar counts each block as one cycle (`cycle` minutes) so
-/// it sits on the same scale.
-pub fn loss_bars(totals: &DayInputs, cycle: u32) -> Vec<Bar> {
+/// are scaled to the largest; the Rework bar is sized by `rework_minutes` (each
+/// block one cycle of its own day, `weekly::rework_minutes`) so it sits on the same scale.
+pub fn loss_bars(totals: &DayInputs, rework_minutes: u32) -> Vec<Bar> {
     let largest = LostCategory::ALL
         .iter()
         .map(|c| totals.losses.get(*c))
         .max()
         .unwrap_or(0)
-        .max(totals.rework_points * cycle);
+        .max(rework_minutes);
     let scale = |minutes: u32| {
         if largest == 0 {
             0.0
@@ -157,7 +152,7 @@ pub fn loss_bars(totals: &DayInputs, cycle: u32) -> Vec<Bar> {
     bars.push(Bar {
         label: "Rework",
         value: format!("{rework} block{}", if rework == 1 { "" } else { "s" }),
-        fraction: scale(rework * cycle),
+        fraction: scale(rework_minutes),
         kind: BarKind::Rework,
     });
     bars
@@ -202,39 +197,23 @@ pub struct ReviewRow {
 
 pub const NO_OVER_CAPACITY: &str = "No over-capacity days yet.";
 
-/// FR-043: every saved day with Efficiency over 100%, newest first.
+/// FR-043: every saved day with Efficiency over 100%, newest first
+/// (`weekly::over_capacity`), as the review list shows it.
 pub fn over_capacity_rows(
     all_days: &[(NaiveDate, DayRecord)],
     today: NaiveDate,
     now: u32,
     settings: &Settings,
 ) -> Vec<ReviewRow> {
-    let scored: Vec<(&(NaiveDate, DayRecord), _, _)> = all_days
-        .iter()
-        .map(|d| {
-            let inputs = day_inputs(&d.1, d.0 == today, now, settings);
-            (d, day_result(Some(&inputs)), inputs)
-        })
-        .collect();
-    let pairs: Vec<(usize, oee_core::DayResult)> = scored
-        .iter()
-        .enumerate()
-        .map(|(i, (_, r, _))| (i, *r))
-        .collect();
-    let mut rows: Vec<ReviewRow> = over_capacity_days(&pairs)
+    over_capacity(all_days, today, now, settings)
         .into_iter()
-        .map(|&i| {
-            let ((date, _), result, inputs) = &scored[i];
-            ReviewRow {
-                date: *date,
-                label: date.format("%a %-d %b").to_string(),
-                points: format!("{}/{}", inputs.work_points, inputs.target_points),
-                efficiency: pct(result.metrics.efficiency),
-            }
+        .map(|d| ReviewRow {
+            date: d.date,
+            label: d.date.format("%a %-d %b").to_string(),
+            points: format!("{}/{}", d.inputs.work_points, d.inputs.target_points),
+            efficiency: pct(d.result.metrics.efficiency),
         })
-        .collect();
-    rows.sort_by(|a, b| b.date.cmp(&a.date));
-    rows
+        .collect()
 }
 
 /// Draw the review list. Returns the date of a Review button that was pressed.
@@ -278,6 +257,8 @@ pub struct WeekView {
     pub rows: Vec<TableRow>,
     pub total: TableRow,
     pub losses: Vec<Bar>,
+    /// D-64: `None` when nothing was available (a week of days off).
+    pub waterfall: Option<Waterfall>,
 }
 
 impl WeekView {
@@ -288,11 +269,9 @@ impl WeekView {
         settings: &Settings,
     ) -> WeekView {
         let rep = report(days, today, now, settings);
-        let rows = days
-            .iter()
-            .enumerate()
-            .filter(|(i, (_, r))| shown(*i, r))
-            .map(|(_, (date, record))| {
+        let rows = table_days(days)
+            .into_iter()
+            .map(|(date, record)| {
                 let inputs = record
                     .as_ref()
                     .map(|r| day_inputs(r, *date == today, now, settings));
@@ -318,7 +297,8 @@ impl WeekView {
         WeekView {
             working_days: working_days(days),
             oee: rep.metrics.oee,
-            losses: loss_bars(&rep.totals, settings.cycle_minutes),
+            losses: loss_bars(&rep.totals, rework_minutes(days, today, now, settings)),
+            waterfall: waterfall_view(&rep.totals),
             tiles: week_tiles(&rep),
             rows,
             total: TableRow {
@@ -332,6 +312,169 @@ impl WeekView {
                 points: format!("{}/{}", rep.totals.work_points, rep.totals.target_points),
             },
         }
+    }
+}
+
+/// How a waterfall bar is coloured (D-64).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WaterfallKind {
+    /// Available and Worked, standing on 0.
+    Total,
+    Lost,
+    ChangeOver,
+}
+
+/// One waterfall bar as drawn (D-64).
+#[derive(Debug, Clone, PartialEq)]
+pub struct WaterfallBar {
+    /// Under the bar; a space becomes a line break when drawn.
+    pub label: String,
+    /// Above the bar: "2,300" for a total, "-40" for a loss, "0" for none.
+    pub value: String,
+    /// Shown on hover.
+    pub tip: String,
+    pub from: u32,
+    pub to: u32,
+    pub kind: WaterfallKind,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Waterfall {
+    /// "Minutes, pooled. Day 2,600, less 300 planned".
+    pub subline: String,
+    pub bars: Vec<WaterfallBar>,
+}
+
+pub const WATERFALL_HEADING: &str = "From available to worked time";
+
+/// 2600 → "2,600".
+pub fn thousands(n: u32) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// D-64: the waterfall's bars and sub-line from the week's pooled totals.
+/// Worked's share of Available is the week's Availability (FR-044).
+pub fn waterfall_view(totals: &DayInputs) -> Option<Waterfall> {
+    let steps = waterfall(totals);
+    let available = steps.first()?.minutes();
+    let planned = match totals.planned_minutes {
+        0 => "nothing planned".to_string(),
+        m => format!("less {} planned", thousands(m)),
+    };
+    let bars = steps
+        .iter()
+        .map(|step| {
+            let m = step.minutes();
+            match step.kind {
+                StepKind::Available => WaterfallBar {
+                    label: "Available".into(),
+                    value: thousands(m),
+                    tip: format!("Available time: {} min", thousands(m)),
+                    from: step.from,
+                    to: step.to,
+                    kind: WaterfallKind::Total,
+                },
+                StepKind::Lost(c) => WaterfallBar {
+                    label: c.label().into(),
+                    value: if m == 0 { "0".into() } else { format!("-{}", thousands(m)) },
+                    tip: format!("{}: {} min lost", c.label(), thousands(m)),
+                    from: step.from,
+                    to: step.to,
+                    kind: if c == LostCategory::ChangeOver { WaterfallKind::ChangeOver } else { WaterfallKind::Lost },
+                },
+                StepKind::Worked => {
+                    let share = pct(f64::from(m) / f64::from(available));
+                    WaterfallBar {
+                        label: format!("Worked {share}"),
+                        value: thousands(m),
+                        tip: format!("Worked time: {} min, {share} of available", thousands(m)),
+                        from: step.from,
+                        to: step.to,
+                        kind: WaterfallKind::Total,
+                    }
+                }
+            }
+        })
+        .collect();
+    Some(Waterfall {
+        subline: format!("Minutes, pooled. Day {}, {planned}", thousands(totals.day_minutes)),
+        bars,
+    })
+}
+
+/// Draw the waterfall at the foot of the Week tab (D-64).
+pub fn show_waterfall(ui: &mut egui::Ui, w: Option<&Waterfall>) {
+    use egui::{pos2, vec2, Align2, FontId, Pos2, Rect, Sense, Shape, Stroke};
+    ui.label(RichText::new(WATERFALL_HEADING).strong());
+    let Some(w) = w else {
+        ui.label(RichText::new(subline(0)).weak());
+        return;
+    };
+    ui.label(RichText::new(&w.subline).small().weak());
+    ui.add_space(4.0);
+    let pal = theme::of(ui);
+    let top = w.bars.iter().map(|b| b.from.max(b.to)).max().unwrap_or(1).max(1) as f32;
+    let (value_h, label_h, height) = (16.0, 30.0, 160.0);
+    let size = vec2(ui.available_width().max(240.0), value_h + height + label_h);
+    let (outer, response) = ui.allocate_exact_size(size, Sense::hover());
+    let plot = Rect::from_min_max(outer.left_top() + vec2(0.0, value_h), outer.right_bottom() - vec2(0.0, label_h));
+    let col = plot.width() / w.bars.len() as f32;
+    let bar_w = (col * 0.6).min(64.0);
+    let y_of = |m: u32| plot.bottom() - m as f32 / top * plot.height();
+    let painter = ui.painter();
+    painter.line_segment([plot.left_bottom(), plot.right_bottom()], Stroke::new(1.0_f32, pal.line));
+
+    let hover = response
+        .hover_pos()
+        .filter(|p| outer.contains(*p))
+        .map(|p| (((p.x - plot.left()) / col) as usize).min(w.bars.len() - 1));
+    for (i, b) in w.bars.iter().enumerate() {
+        let cx = plot.left() + (i as f32 + 0.5) * col;
+        let hi = y_of(b.from.max(b.to));
+        // A bar is never thinner than 2 points, so a small loss still shows.
+        let lo = y_of(b.from.min(b.to)).max(hi + 2.0);
+        let rect = Rect::from_min_max(pos2(cx - bar_w / 2.0, hi), pos2(cx + bar_w / 2.0, lo));
+        let colour = match b.kind {
+            // A category with no lost time is a thin grey tick at its level.
+            _ if b.from == b.to => pal.muted,
+            WaterfallKind::Total => pal.work,
+            WaterfallKind::Lost => pal.down,
+            WaterfallKind::ChangeOver => pal.change,
+        };
+        let colour = if hover.is_some_and(|h| h != i) { colour.gamma_multiply(0.6) } else { colour };
+        painter.rect_filled(rect, 3.0, colour);
+        // A dashed line carries the level on to the next bar.
+        if i + 1 < w.bars.len() {
+            let y = y_of(b.to);
+            painter.extend(Shape::dashed_line(
+                &[Pos2::new(rect.right(), y), Pos2::new(cx + col - bar_w / 2.0, y)],
+                Stroke::new(1.0_f32, pal.muted),
+                3.0,
+                3.0,
+            ));
+        }
+        painter.text(pos2(cx, hi - 2.0), Align2::CENTER_BOTTOM, &b.value, FontId::monospace(10.0), pal.ink);
+        painter.text(
+            pos2(cx, plot.bottom() + 4.0),
+            Align2::CENTER_TOP,
+            b.label.replace(' ', "\n"),
+            FontId::proportional(10.0),
+            pal.muted,
+        );
+    }
+    if let Some(i) = hover {
+        let tip = w.bars[i].tip.clone();
+        response.on_hover_ui_at_pointer(|ui| {
+            ui.label(RichText::new(tip).monospace());
+        });
     }
 }
 
@@ -541,11 +684,69 @@ mod tests {
     }
 
     #[test]
+    fn the_rework_bar_counts_each_block_at_its_own_days_cycle_time() {
+        // Monday on 20-minute blocks, Tuesday on 40: one rework block each is
+        // 60 minutes, against Monday's 20 minutes of Idle.
+        let mut mon = full_day();
+        mon.add_downtime(hm(10, 0), hm(10, 25));
+        mon.categorise(hm(10, 0), LostCategory::Idle).unwrap();
+        mon.set_rework(hm(9, 0), true).unwrap();
+        let mut tue = full_day();
+        tue.cycle_minutes = 40;
+        tue.set_rework(hm(9, 0), true).unwrap();
+        let v = build(&week([Some(mon), Some(tue), None, None, None, None, None]));
+        let by = |label| v.losses.iter().find(|b| b.label == label).unwrap();
+        assert_eq!((by("Rework").value.as_str(), by("Rework").fraction), ("2 blocks", 1.0));
+        assert!((by("Idle").fraction - 20.0 / 60.0).abs() < 1e-6, "{}", by("Idle").fraction);
+    }
+
+    #[test]
     fn loss_bars_for_an_empty_week_are_all_zero() {
         let v = build(&week([None, None, None, None, None, None, None]));
         assert!(v.losses.iter().all(|b| b.fraction == 0.0));
         assert_eq!(v.losses[0].value, "0 min");
         assert_eq!(v.losses[5].value, "0 blocks");
+    }
+
+    #[test]
+    fn thousands_are_comma_separated() {
+        assert_eq!([thousands(0), thousands(40), thousands(999), thousands(2600), thousands(1234567)], ["0", "40", "999", "2,600", "1,234,567"]);
+    }
+
+    #[test]
+    fn the_waterfall_steps_from_available_to_worked() {
+        let mut totals = DayInputs { day_minutes: 2600, planned_minutes: 300, work_points: 60, target_points: 100, ..Default::default() };
+        totals.losses.add(LostCategory::ChangeOver, 30);
+        totals.losses.add(LostCategory::SystemDown, 40);
+        let w = waterfall_view(&totals).unwrap();
+        assert_eq!(w.subline, "Minutes, pooled. Day 2,600, less 300 planned");
+        let shown: Vec<(&str, &str, WaterfallKind)> = w.bars.iter().map(|b| (b.label.as_str(), b.value.as_str(), b.kind)).collect();
+        assert_eq!(
+            shown,
+            vec![
+                ("Available", "2,300", WaterfallKind::Total),
+                ("System Down", "-40", WaterfallKind::Lost),
+                ("Change Over", "-30", WaterfallKind::ChangeOver),
+                ("Idle", "0", WaterfallKind::Lost),
+                ("Management", "0", WaterfallKind::Lost),
+                ("Wait", "0", WaterfallKind::Lost),
+                ("Worked 97.0%", "2,230", WaterfallKind::Total),
+            ]
+        );
+        assert_eq!(w.bars[1].tip, "System Down: 40 min lost");
+        assert_eq!(w.bars[3].tip, "Idle: 0 min lost");
+        assert_eq!(w.bars[6].tip, "Worked time: 2,230 min, 97.0% of available");
+    }
+
+    #[test]
+    fn worked_share_matches_the_weeks_availability_and_days_off_give_no_waterfall() {
+        let mut slow = full_day();
+        slow.add_downtime(hm(10, 0), hm(10, 25));
+        let v = build(&week([Some(full_day()), Some(slow), None, None, None, None, None]));
+        let w = v.waterfall.expect("a working week has a waterfall");
+        assert_eq!(w.subline, "Minutes, pooled. Day 1,040, nothing planned");
+        assert_eq!(w.bars.last().unwrap().label, format!("Worked {}", v.total.availability));
+        assert!(build(&week([None, None, None, None, None, None, None])).waterfall.is_none());
     }
 
     #[test]

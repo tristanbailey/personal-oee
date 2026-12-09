@@ -11,6 +11,7 @@
 //! - [`calendar`]: adding weekly break and meeting entries, with the form's checks.
 //! - [`weekly`]: week, trend and over-capacity figures from saved days.
 //! - [`membership`]: which team each date belongs to (`teams.json`).
+//! - [`days`]: saving a day and keeping its team up to date; every change to a day goes through it.
 //! - [`publish`]: publishing each day's totals to its team, with an outbox for retries.
 //! - [`team_report`]: one team's figures for a range of dates, with CSV.
 //! - [`team`]: team files in a shared folder, and the team channel.
@@ -19,6 +20,7 @@
 pub mod calendar;
 pub mod check;
 pub mod clock;
+pub mod days;
 pub mod export_range;
 pub mod location;
 pub mod lock;

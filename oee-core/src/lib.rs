@@ -40,4 +40,4 @@ pub use team::{IdError, MemberId, OtherTeam, SkipReason, Skipped, TeamAggregate,
 pub use timeline::{Block, BlockKind, BlockType, BulkChange, BulkOutcome, DayRecord, DowntimeEvent, EditError, TrimError};
 pub use tracker::{Mode, Notice, StopSummary, Toggled, Tracker};
 pub use trends::{weekly_series, WeekPoint};
-pub use week::{over_capacity_days, week_report, WeekReport};
+pub use week::{over_capacity_days, waterfall, week_report, Step, StepKind, WeekReport};

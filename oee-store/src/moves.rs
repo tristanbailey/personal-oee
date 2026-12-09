@@ -177,8 +177,8 @@ impl JoinPlan {
             Some(old) => {
                 let stays = if self.today_counts() { "Earlier days stay" } else { "Today and earlier days stay" };
                 format!(
-                    "You'll move from {} to {} from {when}. {stays} with {} and can no longer be changed in its figures.",
-                    old.team_name, self.entry.team_name, old.team_name
+                    "You'll move from {} to {} from {when}. {stays} with {}. You can still change them until its edit window locks them, and {} gets the changes.",
+                    old.team_name, self.entry.team_name, old.team_name, old.team_name
                 )
             }
             None => format!("You'll join {} from {when}.", self.entry.team_name),
@@ -240,13 +240,22 @@ pub fn replan(store: &Store, settings: &AppSettings, shown: &JoinPlan, today: Na
 
 /// Mark a member's last day in their team's folder.
 pub fn mark_left(m: &Membership, last: NaiveDate) -> Result<(), MoveFailure> {
+    set_left(m, Some(last))
+}
+
+/// Write `left` on the member's record in `m`'s team folder (T-29). Fails,
+/// writing nothing, when the folder can't be reached or the member's record
+/// is there but can't be read: a guess would write over their join date, or
+/// make a stray folder where the shared one should be. A record that isn't
+/// there at all is made again from the membership.
+fn set_left(m: &Membership, left: Option<NaiveDate>) -> Result<(), MoveFailure> {
     let ch = FolderChannel::new(&m.folder);
+    ch.team().map_err(|e| MoveFailure::Team(format!("Couldn't reach {}'s folder", m.team_name), e))?;
     let mut info = ch
-        .members()
-        .ok()
-        .and_then(|ms| ms.into_iter().find(|i| i.id == m.member))
+        .member(&m.member)
+        .map_err(|e| MoveFailure::Team(format!("Couldn't read your member.json in {}", m.team_name), e))?
         .unwrap_or(MemberInfo { id: m.member.clone(), name: m.name.clone(), joined: m.from, left: None });
-    info.left = Some(last);
+    info.left = left;
     ch.save_member(&info).map_err(|e| MoveFailure::Team(format!("Couldn't update {}", m.team_name), e))
 }
 
@@ -337,13 +346,10 @@ pub fn cancel_move(store: &Store, today: NaiveDate, save: bool) -> Result<Option
             restore(&member_file, None).map_err(|e| MoveFailure::Team(format!("Couldn't take you out of {}", dropped.team_name), e))
         })?;
         if let Some(back) = &reopened {
-            let ch = FolderChannel::new(&back.folder);
-            if let Some(mut info) = ch.members().ok().and_then(|ms| ms.into_iter().find(|i| i.id == back.member)) {
-                info.left = None;
-                j.step(format!("your member.json in {}", back.team_name), ch.member_file(&back.member), || {
-                    ch.save_member(&info).map_err(|e| MoveFailure::Team(format!("Couldn't update {}", back.team_name), e))
-                })?;
-            }
+            // T-29: never skipped. A folder or record that can't be read fails
+            // the cancel and puts everything back.
+            let file = FolderChannel::new(&back.folder).member_file(&back.member);
+            j.step(format!("your member.json in {}", back.team_name), file, || set_left(back, None))?;
         }
         j.step("teams.json", store.root().join("teams.json"), || save_teams_json(store, &ms))?;
         if let Some(s) = &settings {
@@ -514,6 +520,59 @@ mod tests {
         chmod_tree(&ana_in_a(&s), 0o755).unwrap();
         assert_eq!(snapshot(&s), before, "Ana is still in Team B's folder and teams.json still has the move");
         assert_eq!(FolderChannel::new(&s.b).members().unwrap().len(), 1);
+    }
+
+    /// Ana's member.json in Team A, made unreadable (half-synced, or damaged).
+    fn spoil_ana_in_a(s: &Setup) -> PathBuf {
+        let file = ana_in_a(s).join("member.json");
+        fs::write(&file, b"{ half a file").unwrap();
+        file
+    }
+
+    #[test]
+    fn a_move_never_writes_over_an_old_team_member_file_it_cannot_read() {
+        let s = setup("move-unreadable");
+        let file = spoil_ana_in_a(&s);
+        let before = snapshot(&s);
+        let err = apply_join(&s.store, &plan_b(&s, date(11)), None).unwrap_err();
+        assert!(matches!(err, MoveFailure::Team(..)), "{err}");
+        assert_eq!(snapshot(&s), before, "Team B, teams.json and settings are put back");
+        assert_eq!(fs::read(&file).unwrap(), b"{ half a file", "Ana's record in Team A is left for the sync to finish");
+    }
+
+    #[test]
+    fn leaving_while_the_team_folder_is_away_changes_nothing() {
+        let s = setup("leave-away");
+        let away = s.a.with_extension("away");
+        fs::rename(&s.a, &away).unwrap();
+        let before = snapshot(&s);
+        let err = leave(&s.store, date(11), true).unwrap_err();
+        assert!(matches!(err, MoveFailure::Team(..)), "{err}");
+        assert_eq!(snapshot(&s), before, "teams.json put back, and no stray Team A folder made");
+        fs::rename(&away, &s.a).unwrap();
+    }
+
+    #[test]
+    fn a_cancel_never_skips_reopening_an_old_team_it_cannot_read() {
+        let s = setup("cancel-unreadable");
+        s.store.save_day(date(11), &oee_core::DayRecord::new(oee_core::hm(9, 0), oee_core::hm(17, 0), vec![])).unwrap();
+        apply_join(&s.store, &plan_b(&s, date(11)), None).unwrap();
+        spoil_ana_in_a(&s);
+        let before = snapshot(&s);
+        let err = cancel_move(&s.store, date(11), true).unwrap_err();
+        assert!(matches!(err, MoveFailure::Team(..)), "{err}");
+        assert_eq!(snapshot(&s), before, "the move still waits and Team B still has Ana");
+    }
+
+    #[test]
+    fn a_cancel_puts_back_a_missing_old_team_member_file() {
+        let s = setup("cancel-missing");
+        s.store.save_day(date(11), &oee_core::DayRecord::new(oee_core::hm(9, 0), oee_core::hm(17, 0), vec![])).unwrap();
+        apply_join(&s.store, &plan_b(&s, date(11)), None).unwrap();
+        fs::remove_file(ana_in_a(&s).join("member.json")).unwrap();
+        cancel_move(&s.store, date(11), true).unwrap();
+        let a = FolderChannel::new(&s.a).members().unwrap();
+        assert_eq!((a.len(), a[0].left, a[0].joined), (1, None, date(4)), "Ana is back in Team A as a member since the 4th");
     }
 
     #[test]

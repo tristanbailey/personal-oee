@@ -270,6 +270,18 @@ impl FolderChannel {
         self.member_dir(member).join("member.json")
     }
 
+    /// One member's own record, reading only their file (T-29). `Ok(None)`
+    /// when there isn't one; an error when it's there but can't be read (still
+    /// syncing, or damaged), so it is never mistaken for missing.
+    pub fn member(&self, member: &MemberId) -> io::Result<Option<MemberInfo>> {
+        let path = self.member_file(member);
+        let info: Option<MemberInfo> = read_json(&path)?;
+        match info {
+            Some(m) if m.id != *member => Err(io::Error::other(format!("{} belongs to {}, not {member}", path.display(), m.id))),
+            other => Ok(other),
+        }
+    }
+
     fn day_path(&self, member: &MemberId, date: NaiveDate) -> PathBuf {
         self.member_dir(member).join("days").join(format!("{date}.json"))
     }

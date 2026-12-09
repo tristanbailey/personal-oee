@@ -89,3 +89,216 @@
     `Total downtime` (D-60, the owner's spreadsheet). Listed in CLI_API.md 5.1.
   - Checked the two CLI messages on a throwaway folder. All workspace tests pass.
   Next: T-22 (team words: move, waiting move, summary).
+
+2026-12-04  Font fix, outside the plan (1.1.18, tag v1.1.18)
+  egui's built-in fonts have no ✕ ✓ ← →, so they drew as empty boxes. Now: × to
+  close the mini window, ✔ on a selected block and "Rework ✔", and ‹ › for the
+  arrows. Tags v1.1.10 to v1.1.18 are pushed. The remote's v1.1.0 points at the
+  T-08 commit, not T-01; left alone (fix with `git push --force origin v1.1.0`).
+
+2026-12-04  T-22 done (1.1.19, tag v1.1.19)
+  Team words: move, waiting move, team day summary.
+  - App: the Team tab button says "Move team…" (or "Join a team…").
+  - The locked message now ends "saved here, but its summary is locked."
+  - Comments, test names, the plan and CLI_API say summary and waiting move.
+  - Kept: `team cancel-move`, JSON `pending_move`, codes `move_pending` and
+    `no_pending_move` (note in CLI_API.md 5.3a). All workspace tests pass.
+  Next: T-23 (docs only: "Moving to another team" matches T-Q12).
+
+2026-12-04  T-23 done (docs only, no version bump)
+  The plan's "Moving to another team" section now matches T-Q12. Edits to days up
+  to the membership's last day are republished to the old team until its edit window
+  locks them. Days after that go to the new team or to no team.
+  - Also corrected: the quoted warning no longer says "won't change". A day without
+    `team` (saved before T-08) is published to the membership covering it. The day
+    file records the team id only.
+  - Still wrong in code: the app's move warning says earlier days "can no longer be
+    changed in its figures" (moves::JoinPlan::warning).
+  - Pull request #7 was merged, without T-22. The review's 8 findings are still
+    open (2 important: a folder message can stay hidden after the outbox publishes;
+    the old team's days can be republished with the new team's target).
+  Phase 1 tasks are all done.
+
+2026-12-04  T-27 and T-28 done (1.1.20, tag v1.1.20): the two important findings
+  from the review of pull request #7. The six minor findings are left, by choice.
+  - T-27: the publishing thread sends back every catch-up and once-a-minute
+    result, marked background. An outbox success clears a "couldn't reach" message,
+    so a later outage is said again. Background problems aren't shown.
+  - T-28: a day saved without scored_with is published with the team's target for
+    its date (cfg.setting_on), not the person's settings now, which after a move
+    hold the new team's target.
+  - Tests: 1 app, 1 worker, 1 store. Each new test fails without its fix. All pass.
+  Still open: the app's move warning says earlier days "can no longer be changed".
+
+2026-12-04  Move warning text and D-63 done (1.1.21).
+  - The move warning no longer says the old team's days "can no longer be
+    changed": they can, until its edit window locks them (T-Q12). App test checks it.
+  - D-63 app part: the Settings tab shows "Most possible in a normal day: N" beside
+    the target, from the fields as typed (SettingsForm::reach), and warns when the
+    target is above it. Save still allowed. 1 store test.
+  Still open: T-24 to T-26 (server, phase 2).
+
+2026-12-04  D-64 waterfall chart built (1.1.22).
+  - oee_core::waterfall: Available, one falling step per lost-time category with
+    minutes (FR-009 order), then Worked. Worked / Available = Availability.
+  - Drawn at the foot of the Week tab with the egui painter; hover shows minutes.
+  - Checked in the running app on the example week (moved to this week in a
+    throwaway folder): the figures match the Availability tile.
+  - Tests: 4 core, 1 store (example week), 3 app. All 472 pass.
+
+2026-12-07  D-64 waterfall shows every lost-time category (1.1.23).
+  - oee_core::waterfall now always gives all five category steps; one with no
+    loss is 0 (from == to), so weeks compare bar for bar.
+  - Week tab: a zero step reads "0" and is drawn as a thin grey tick.
+  - Tests updated: core (order, all-zero week, clamping), store, app.
+
+2026-12-09  Architecture review (no version bump)
+  Looked for deepening opportunities in the code that changed most in the last two
+  months: main.rs update(), the team publishing and move code, the Week tab and
+  catalogue.rs. The report was an HTML file in the scratchpad, not in the repo.
+  Seven candidates: (1) one module to save a day, (2) a Membership module for join,
+  move, leave and "which team on this date", (3) one answer to which settings score
+  a day, (4) week figures built once, (5) a session module out of update(), (6) the
+  grid and Extend following the cycle time, (7) the CLI catalogue built from clap.
+  - Two bugs found along the way, added as tasks:
+    D-65: the grid places blocks with `% 60 / 20`, so with a 10-minute cycle two
+    blocks share a cell and one is hidden. Extend always adds 20 minutes.
+    T-29: moves.rs uses `.ok()` in mark_left and in cancel_move's reopen step. An
+    unreadable team folder means member.json is written over, or the reopen is
+    skipped while the cancel still reports success.
+  - Thinking: (1) first because every change to a day goes through it, and (2) and
+    (5) would build on it. (3) next: it is small, has no I/O and fixes a number
+    users can see (an older day can score with a different target in the app than
+    in the team).
+
+2026-12-09  T-30 done (1.1.24, commit a59be8c, tag v1.1.24)
+  One module saves a day and tells its team: oee_store::days::Days.
+  - Before: saving a day was 3 or 4 calls in a fixed order that each caller built
+    itself. The CLI told the publisher a day was saved through the reply's
+    "saved": true field, and `day delete` set it only to get the withdrawal.
+  - Days has save (never over an unreadable file, D-62), delete, publish (the day
+    or its withdrawal, then the rules republish and the outbox) and catch_up.
+    publish_day, flush_outbox, publish_recent and republish_for_rules are now
+    private to oee-store. Now::minute_for replaces the two copies of that rule.
+  - Thinking: the app has to keep publishing off the window's thread (T-18), so
+    Days is synchronous and the app's worker only decides when it runs. Moving the
+    thread into oee-store was rejected: the CLI is one-shot and would gain a thread
+    for nothing. Save and publish stay as two calls because the app does them on
+    different threads; roll-over and the minute timer publish without saving.
+  - Behaviour changes, all small: the app now also retries the outbox and checks
+    the rules on each save (as the CLI did). The minute timer sends today when a
+    day is running, otherwise just the outbox and rules work. A date that has just
+    failed isn't retried from the outbox in the same pass.
+  - Checked on a copy of examples/week: CLI start, stop and back published
+    revisions 1 to 3; with the folder away a block edit queued; back again, the next
+    save published it and emptied the outbox; delete withdrew it. The bundled app
+    published today's totals within about 30 s. Its window was behind others, so
+    only the files were checked, not the screens.
+  - Tests: 6 in days.rs, 1 app (a past-day edit is published). All pass.
+  - Not changed: publishing still uses the real date, not the practice clock.
+
+2026-12-09  D-66 done and ADR 0001 (1.1.25, commit 7420709, tag v1.1.25)
+  Review candidate 4 (week figures built once) explored and turned down as a new
+  module. A small tidy-up was done instead.
+  - Thinking: weekly.rs already shares the week maths between the Week tab and
+    report week. The copies were about 60 lines: over_capacity_rows, the
+    table-days rule, the streak and first_monday. None of them gave users different
+    numbers. One "week figures" value would be shallow: both callers would still
+    format every field. The app also loads the week and the full history on
+    different caches.
+  - Correction to the review: the rework difference only changed the Rework bar's
+    length in a week that mixes cycle times. The label is a block count.
+  - weekly.rs gained table_days, rework_minutes and streak. The app and the CLI
+    call them, and the Week tab's review list maps weekly::over_capacity.
+  - docs/adr/0001-weekly-is-the-shared-week-seam.md records the decision, so a
+    later review doesn't suggest the module again.
+  - Checked: report week on examples/week gives the same JSON before and after.
+  - Tests: 3 in weekly.rs, 1 app. All pass.
+  Still open: D-65, T-29, T-24 to T-26. Candidates 2, 3, 5 and 7 aren't tasks yet.
+  Suggested order: T-29 (can lose data), D-65, then candidate 3.
+
+2026-12-09  PRD and team plan headers (docs only, no version bump)
+  - PRD "Last updated" now 2026-12-04, the date of its last changelog entry.
+  - TEAM_PLAN status now says phase 1 is built (1.1.0 to 1.1.24) and phase 2 not
+    started; last updated 2026-12-09.
+  - Left for D-65: PRD FR-002 still says blocks are a fixed 20 minutes, against
+    FR-001 (cycle time is a setting). FR-013, FR-016, FR-017, FR-033, FR-038 and
+    FR-047 also say 20 where they mean one block.
+
+2026-12-09  T-29 done (1.1.26)
+  A team folder that can't be read never loses or skips a member's record.
+  - Before: mark_left read every member with `members().ok()`, which also skips any
+    member.json it can't parse. So a half-synced or damaged record of your own (or
+    a folder that was away) led to a fresh MemberInfo, saved over the real file,
+    losing the join date. With the folder away it made a stray folder where the
+    shared one should be. cancel_move's reopen step used the same read and was
+    skipped silently, so the old team still listed you as left.
+  - Now both go through set_left: read team.json first (folder there?), then only
+    your own member.json via the new FolderChannel::member, which errors on a file
+    it can't read instead of treating it as missing. A failure is MoveFailure::Team
+    and the T-17 journal puts every file back.
+  - Thinking: failing is better than guessing, because the guess is written to a
+    shared folder that teammates read, and it can't be told apart from the truth
+    later. The cost: leave, move and cancel now need the old team's folder to be
+    reachable. That seems right: the person is told to wait for the sync.
+    Reading only your own file follows T-14 (a teammate's unsynced file never
+    holds you up).
+  - Decided: a record that is simply missing (folder readable, no file) is made
+    again from the membership, for both leave and cancel. It overwrites nothing.
+  - Checked with the CLI on a throwaway folder: team leave with the folder away
+    and with a damaged member.json both refuse (team_unreadable) and change
+    nothing; no stray folder appears.
+  - Tests: 4 new in moves.rs, each seen failing first. All workspace tests pass.
+  Next: D-65 (grid and Extend follow the cycle time), then review candidate 3.
+
+2026-12-09  D-65 done (1.1.27)
+  The Today grid and Extend follow the day's cycle time.
+  - Before: the grid had three cells per hour and placed a block with
+    start % 60 / 20, so at 10 minutes two blocks shared each cell and one hid the
+    other. Extend always added 20 minutes, so a 30- or 40-minute day was left
+    with a part-block.
+  - Grid: grid::per_row(cycle) picks the cells per row. When the cycle divides
+    the hour, rows follow the clock, so 09:00 is still the 09:00 row and an early
+    start still leaves the first slots empty. Below 10 minutes a row is half an
+    hour (12 cells an hour would be too narrow). When the cycle doesn't divide
+    the hour (25, 40, 45, 100...), clock rows don't fit, so rows of about two
+    hours count from the day's start and are labelled with their first block.
+    Each block lands in its own slot because blocks are exactly one cycle apart.
+  - Extend: Tracker::extend_one_block adds at least one cycle time, then rounds
+    up to a whole block. Thinking: "one more block after the last whole one"
+    could add only 10 minutes on a day with a 20-minute part-block and leave the
+    day still ended at once, while the button says "Extend 30 min". Adding a
+    full cycle and rounding up keeps the promise and puts the day back on the
+    grid. The label comes from andon::extend_label, so the three buttons agree.
+  - /code-review then found: the label said the cycle time even when rounding
+    added more (a 17:50 end on a 30-minute day gains 40 minutes), so the label
+    now shows the minutes Extend really adds (Tracker::extended_end). Extend
+    could also go past midnight, which the clock never reaches, so the day
+    would never end; older than D-65 but a 100-minute cycle makes it 5 times
+    easier. extended_end stops at 24:00 and the button is disabled there
+    ("The day ends at midnight"). Rows of 6 cells can be wider than a narrow
+    window, so the grid scrolls sideways. Two doc comments fixed.
+  - Left alone: the CLI's `day extend --to HH:MM` takes a time, not a block, so
+    nothing to change. PRD Q1 ("blocks fixed at 20 minutes") is a past answer
+    and stays as history; FR-002 now says blocks are one cycle time.
+  - PRD: FR-002, FR-003 and FR-006 reworded; FR-013, FR-016, FR-017, FR-033,
+    FR-038 and FR-047 say "block" where they said 20 minutes.
+  - Tests: one test runs every cycle time from 5 to 100 with three start times
+    and checks each block appears once, in order. Also layouts at 10, 20, 30, 40
+    and 60 minutes, per_row, the Extend label (and disabled at midnight), and
+    3 Extend tests in cycle.rs (30-minute day, part-block, midnight).
+    All workspace tests pass. Not checked by eye in the running app.
+  Next: review candidate 3 (one answer to which settings score a day).
+
+2026-12-09  Prompt audit of CLAUDE.md (docs only, no version bump)
+  - Ran /claude-api prompt-audit over the Claude Code instructions: the project
+    CLAUDE.md, ~/.claude/skills (tristan-writing-style), and, report-only, the
+    plugin and synced skills. No dated prompting (shouting, step-by-step
+    scaffolds, old-model workarounds) anywhere.
+  - Fixed two stale facts in CLAUDE.md: the app tracks blocks of one cycle time
+    (20 by default, 5 to 100), not fixed 20-minute blocks; DayRecord also stores
+    cycle_minutes, which sets the grid, so block code must use it, not 20.
+    Thinking: an agent reading the old lines would write the bug D-65 just fixed.
+  - Left alone, your call: personal-oee-prd.md is gone from the root (the "leave
+    it out of commits" line may be stale); CLAUDE.md doesn't mention the team
+    plan (T-xx IDs) or ARCHITECTURE.md. Incomplete, not wrong.

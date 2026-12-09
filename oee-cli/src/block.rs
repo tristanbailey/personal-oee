@@ -313,9 +313,9 @@ fn finish(
 ) -> Result<Reply, CliError> {
     let saved = save(ctx, o, &t)?;
     let only: BTreeSet<u32> = starts.iter().copied().collect();
-    let mut state = with_saved(state_json(ctx, &t), saved);
+    let mut state = with_saved(state_json(ctx, &t), saved.written);
     state["changed"] = json!(blocks_json(&t.record.blocks(), Some(&only)));
-    Ok(Reply { result: state, notices: notices_json(&notices) })
+    Ok(Reply { result: state, notices: saved.with_team(notices_json(&notices)) })
 }
 
 fn bulk(ctx: &Context, spec: &str, change: BulkChange) -> Result<Reply, CliError> {
@@ -338,9 +338,9 @@ fn bulk(ctx: &Context, spec: &str, change: BulkChange) -> Result<Reply, CliError
     let outcome = t.record.apply_bulk(&starts, change);
     debug_assert_eq!(outcome.skipped as usize, skipped.len());
     let saved = save(ctx, &o, &t)?;
-    let mut state = with_saved(state_json(ctx, &t), saved);
+    let mut state = with_saved(state_json(ctx, &t), saved.written);
     state["applied"] = json!(outcome.applied);
     state["skipped"] = json!(skipped);
-    Ok(Reply { result: state, notices: notices_json(&notices) })
+    Ok(Reply { result: state, notices: saved.with_team(notices_json(&notices)) })
 }
 
