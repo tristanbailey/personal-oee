@@ -11,6 +11,9 @@ use crate::metrics::DayInputs;
 use crate::rules::Settings;
 use crate::timeline::DayRecord;
 
+/// The last minute a day can finish at: 24:00.
+const MIDNIGHT: u32 = 24 * 60;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Work,
@@ -120,6 +123,24 @@ impl Tracker {
 
     pub fn mode(&self) -> Mode {
         self.mode
+    }
+
+    /// FR-006, D-65: the finish time Extend would give: at least one cycle
+    /// time later, rounded up to a whole block, so a day that ended with a
+    /// part-block finishes on the grid again. Never past midnight, so it is
+    /// the current finish when the day already ends at 24:00.
+    pub fn extended_end(&self) -> u32 {
+        let r = &self.record;
+        let c = r.cycle_minutes.max(1);
+        let end = r.start + (r.end + c - r.start).div_ceil(c) * c;
+        end.min(MIDNIGHT).max(r.end)
+    }
+
+    /// FR-006, D-65: extend the day to `extended_end`, and return it.
+    pub fn extend_one_block(&mut self, now: u32) -> u32 {
+        let end = self.extended_end();
+        self.extend_to(end, now);
+        end
     }
 
     /// FR-006: extend (or reopen) the day to a new finish time.

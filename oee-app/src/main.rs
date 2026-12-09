@@ -833,12 +833,11 @@ impl eframe::App for App {
                 self.mini_open = false;
             }
             match act {
-                Some(mini::Action::Toggle) => match self.tracker.as_ref().map(|t| andon::toggle_button(t.mode()).action) {
+                Some(mini::Action::Toggle) => match self.tracker.as_ref().map(|t| andon::toggle_button(t.mode(), andon::extend_minutes(t)).action) {
                     Some(Some(andon::ToggleAction::ToggleDowntime)) => self.toggle_downtime(now),
                     Some(Some(andon::ToggleAction::Extend)) => {
                         if let Some(t) = self.tracker.as_mut() {
-                            let end = t.record.end + 20;
-                            t.extend_to(end, now);
+                            t.extend_one_block(now);
                         }
                     }
                     _ => {}
@@ -1021,7 +1020,7 @@ impl eframe::App for App {
             ui.label(andon::sub_line(self.tracker.as_ref(), now));
             ui.add_space(4.0);
             if let Some(t) = &self.tracker {
-                pressed = andon::big_toggle(ui, andon::toggle_button(t.mode()));
+                pressed = andon::big_toggle(ui, andon::toggle_button(t.mode(), andon::extend_minutes(t)));
             }
             ui.add_space(4.0);
         });
@@ -1030,8 +1029,7 @@ impl eframe::App for App {
             Some(andon::ToggleAction::ToggleDowntime) => self.toggle_downtime(now),
             Some(andon::ToggleAction::Extend) => {
                 if let Some(t) = self.tracker.as_mut() {
-                    let end = t.record.end + 20;
-                    t.extend_to(end, now);
+                    t.extend_one_block(now);
                 }
             }
             None => {}
@@ -1142,7 +1140,10 @@ impl eframe::App for App {
                 ui.add_space(8.0);
                 // D-27: end-of-day controls.
                 ui.horizontal(|ui| {
-                    extend = ui.button("Extend 20 min").clicked();
+                    let more = andon::extend_minutes(t);
+                    extend = ui
+                        .add_enabled(more > 0, egui::Button::new(andon::extend_label(more)))
+                        .clicked();
                     if !ended {
                         end_now = ui.button("End day now").clicked();
                     }
@@ -1159,8 +1160,7 @@ impl eframe::App for App {
                 });
             });
             if extend {
-                let end = t.record.end + 20;
-                t.extend_to(end, now);
+                t.extend_one_block(now);
             }
             if trim {
                 match start::parse_hhmm(&self.trim_input) {

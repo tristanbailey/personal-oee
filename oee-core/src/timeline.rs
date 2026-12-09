@@ -223,7 +223,7 @@ impl DayRecord {
         Ok(())
     }
 
-    /// Number of whole 20-minute slots in the day.
+    /// Number of whole blocks of the day's cycle time in the day.
     pub fn slot_count(&self) -> u32 {
         (self.end - self.start) / self.cycle_minutes
     }

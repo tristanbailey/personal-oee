@@ -250,3 +250,42 @@
     nothing; no stray folder appears.
   - Tests: 4 new in moves.rs, each seen failing first. All workspace tests pass.
   Next: D-65 (grid and Extend follow the cycle time), then review candidate 3.
+
+2026-12-09  D-65 done (1.1.27)
+  The Today grid and Extend follow the day's cycle time.
+  - Before: the grid had three cells per hour and placed a block with
+    start % 60 / 20, so at 10 minutes two blocks shared each cell and one hid the
+    other. Extend always added 20 minutes, so a 30- or 40-minute day was left
+    with a part-block.
+  - Grid: grid::per_row(cycle) picks the cells per row. When the cycle divides
+    the hour, rows follow the clock, so 09:00 is still the 09:00 row and an early
+    start still leaves the first slots empty. Below 10 minutes a row is half an
+    hour (12 cells an hour would be too narrow). When the cycle doesn't divide
+    the hour (25, 40, 45, 100...), clock rows don't fit, so rows of about two
+    hours count from the day's start and are labelled with their first block.
+    Each block lands in its own slot because blocks are exactly one cycle apart.
+  - Extend: Tracker::extend_one_block adds at least one cycle time, then rounds
+    up to a whole block. Thinking: "one more block after the last whole one"
+    could add only 10 minutes on a day with a 20-minute part-block and leave the
+    day still ended at once, while the button says "Extend 30 min". Adding a
+    full cycle and rounding up keeps the promise and puts the day back on the
+    grid. The label comes from andon::extend_label, so the three buttons agree.
+  - /code-review then found: the label said the cycle time even when rounding
+    added more (a 17:50 end on a 30-minute day gains 40 minutes), so the label
+    now shows the minutes Extend really adds (Tracker::extended_end). Extend
+    could also go past midnight, which the clock never reaches, so the day
+    would never end; older than D-65 but a 100-minute cycle makes it 5 times
+    easier. extended_end stops at 24:00 and the button is disabled there
+    ("The day ends at midnight"). Rows of 6 cells can be wider than a narrow
+    window, so the grid scrolls sideways. Two doc comments fixed.
+  - Left alone: the CLI's `day extend --to HH:MM` takes a time, not a block, so
+    nothing to change. PRD Q1 ("blocks fixed at 20 minutes") is a past answer
+    and stays as history; FR-002 now says blocks are one cycle time.
+  - PRD: FR-002, FR-003 and FR-006 reworded; FR-013, FR-016, FR-017, FR-033,
+    FR-038 and FR-047 say "block" where they said 20 minutes.
+  - Tests: one test runs every cycle time from 5 to 100 with three start times
+    and checks each block appears once, in order. Also layouts at 10, 20, 30, 40
+    and 60 minutes, per_row, the Extend label (and disabled at midnight), and
+    3 Extend tests in cycle.rs (30-minute day, part-block, midnight).
+    All workspace tests pass. Not checked by eye in the running app.
+  Next: review candidate 3 (one answer to which settings score a day).

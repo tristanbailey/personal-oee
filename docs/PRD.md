@@ -2,7 +2,7 @@
 
 **Owner:** Tristan
 **Status:** Draft — all requirements captured, no open questions
-**Last updated:** 2026-12-04
+**Last updated:** 2026-12-09
 
 ---
 
@@ -42,12 +42,12 @@ _Grouped by area. IDs stay stable so they can map to app features later._
 
 ### 5.1 Timer & Day
 - **FR-001** — Timer runs in work blocks of one cycle time: 20 minutes by default, changeable in Settings. A change applies from the next day started, and each day keeps the cycle time it started with (D-61). The other rules below say 20 minutes for the default; with a different cycle time they scale (Change Over counts as half a block, and the part-block leeway is a quarter of a block).
-- **FR-002** — All blocks are a fixed **20 minutes**.
-- **FR-003** — Once the day starts, the timer runs continuously. Each 20-minute cycle rolls straight into the next until the day ends.
+- **FR-002** — All blocks in a day are the **same length**: that day's cycle time (FR-001), 20 minutes by default.
+- **FR-003** — Once the day starts, the timer runs continuously. Each cycle rolls straight into the next until the day ends.
 - **FR-003a** — There are **no breaks between cycles**.
 - **FR-004** — Each day has a start and finish time. Default working day: **09:00–17:40** (520 min = 26 whole blocks).
 - **FR-005** — Optional early start: the day can begin before 09:00.
-- **FR-006** — Optional extension: extra time can be added after 17:40.
+- **FR-006** — Optional extension: extra time can be added after 17:40. Extend adds at least one cycle time, rounded up to a whole block, and says how many minutes it adds ("Extend 30 min" on a 30-minute day). A day never finishes after midnight (D-65).
 - **FR-006a** — Early-start and extension time is **added to the day's total available time**.
 
 ### 5.2 Categories & Lost Time
@@ -70,11 +70,11 @@ _All lost time is a time loss (FR-023), so every category reduces Availability t
 - **FR-011** — A **keyboard shortcut** starts a **stop**: from then on the time is lost. The same or a second shortcut ends the stop and returns to Work.
 - **FR-011a** — The shortcut is **global**: it works across the whole computer, even when the app isn't in focus.
 - **FR-012** — Lost blocks are **categorised later**. There is no prompt at the moment a stop starts.
-- **FR-013** — Lost time is always recorded in whole 20-minute blocks, even if the start-to-stop period is shorter.
+- **FR-013** — Lost time is always recorded in whole blocks, even if the start-to-stop period is shorter.
 - **FR-014** — **5-minute leeway:** a stop of 5 minutes or less is ignored, and the block counts as Work.
 - **FR-015** — **Change Over** blocks count as only **10 minutes of lost time (½ value)**, but still display as a 20-minute block.
-- **FR-016** — A stop that crosses the boundary between two 20-minute cycles counts as **1 lost block**, not 2.
-- **FR-017** — Lost blocks are counted from the **duration** of the stop, not from how many cycles it touches. Every full 20 minutes is 1 block, and a remainder over 5 minutes adds 1 more block.
+- **FR-016** — A stop that crosses the boundary between two cycles counts as **1 lost block**, not 2.
+- **FR-017** — Lost blocks are counted from the **duration** of the stop, not from how many cycles it touches. Every full block length (20 minutes by default) is 1 block, and a remainder over the leeway (5 minutes by default) adds 1 more block.
 
   `lost_blocks = floor(d / 20) + (1 if d mod 20 > 5 else 0)`
 
@@ -117,7 +117,7 @@ _All lost time is a time loss (FR-023), so every category reduces Availability t
 - **FR-045a** — **Zero-work day:** a day with time logged but **0 Work points**, such as a full day of System Down, is a **0% working day**, not a day off. **All values** (Availability, Efficiency, Quality, OEE) show **0**. The day **counts** in weekly figures: its minutes and target are added to the week's totals.
 - **FR-046** — **Efficiency** (the Performance factor) uses a daily constant: **target Work points per day**, with a default of **20**.
 - **FR-046a** — **Target and cycle time go together.** The target is a number of Work points, and a point is one block, so a change of cycle time usually needs a new target. Next to the target, Settings shows the **most points possible in a normal day**: the whole blocks between the default start and finish (26 at 20 minutes, 13 at 40). A target above that gets a **warning that it can't be reached in a normal day**, but it is **still saved**: the person (or, for a team, the team) decides. Changing the cycle time does not change the target by itself.
-- **FR-047** — On a day with extra time, from an **early start or a late finish**, the target **rises by 1 point per extra 20 minutes**. For example, starting at 08:40 and finishing at 18:20 (+60 min) gives a target of 23.
+- **FR-047** — On a day with extra time, from an **early start or a late finish**, the target **rises by 1 point per extra block** (20 minutes by default). For example, starting at 08:40 and finishing at 18:20 (+60 min) gives a target of 23.
 - **FR-047a** — On a **shorter** day, from a **late start or an early finish**, the target **drops by 1 point per 20 minutes missed**. For example, 09:20–17:00 (−60 min) gives a target of 17. Part-blocks don't count either way, and gains and losses net off (08:40–17:20 stays at 20).
 - **FR-048** — Efficiency **can exceed 100%**. When it does, the day gets an **over-capacity flag**.
 
@@ -130,12 +130,12 @@ _All lost time is a time loss (FR-023), so every category reduces Availability t
 - **FR-030** — A **weekly calendar** sets **Planned Downtime**.
 - **FR-031** — Planned Downtime types: **breaks** and **meetings**.
 - **FR-032** — Planned Downtime is **removed from available time**. It's planned, so it doesn't count as a loss.
-- **FR-033** — During Planned Downtime the timer **keeps running** in 20-minute blocks, and those blocks are **auto-tagged** as Planned Downtime.
+- **FR-033** — During Planned Downtime the timer **keeps running** in blocks, and those blocks are **auto-tagged** as Planned Downtime.
 - **FR-034** — The weekly calendar **repeats every 7 days**.
 - **FR-035** — Calendar entries are **entered by hand** in this version.
 - **FR-036** — When a Planned Downtime period starts, the app **auto-switches** to Planned Downtime, ending any stop in progress.
 - **FR-037** — When Planned Downtime ends, the app **returns to Work**.
-- **FR-038** — Planned Downtime is **counted in whole 20-minute blocks**. Any block a planned window touches is planned, and planned minutes are those blocks × 20. For example, on a 09:00 start a 09:30–10:00 meeting covers the 09:20 and 09:40 blocks, so it counts as **40 minutes**. Running downtime ends at the start of the first planned block (FR-036).
+- **FR-038** — Planned Downtime is **counted in whole blocks**. Any block a planned window touches is planned, and planned minutes are those blocks × the cycle time. For example, on a 09:00 start a 09:30–10:00 meeting covers the 09:20 and 09:40 blocks, so it counts as **40 minutes**. Running downtime ends at the start of the first planned block (FR-036).
 
 ### 5.5 Reporting
 - **FR-040** — **Daily OEE** report: Availability, Efficiency, Quality and overall OEE for the day.
@@ -283,3 +283,4 @@ _Weekly totals: 2,600 day min, 550 planned, 400 lost, 74 points against a target
 - 2026-12-03 — Versioning rule: each commit that raises the version is tagged `v<version>`, for example `v1.1.9` (NFR-003)
 - 2026-12-04 — "Day off" replaces "holiday" for a day with nothing logged, whatever the reason (FR-045, FR-051 to FR-053; GLOSSARY.md). The rule itself is unchanged
 - 2026-12-04 — "Lost time" and "stop" replace "downtime" for unplanned time lost; "downtime" is kept only in Planned Downtime (FR-011 to FR-016, FR-023, FR-026, FR-027, FR-036, FR-044; GLOSSARY.md). Availability's "Downtime minutes" is now "Lost minutes". Nothing is scored differently
+- 2026-12-09 — Blocks are one cycle time long, not a fixed 20 minutes (FR-002, FR-003); Extend adds one cycle time and says how long (FR-006). FR-013, FR-016, FR-017, FR-033, FR-038 and FR-047 say "block" where they said 20 minutes. Nothing is scored differently
