@@ -151,3 +151,76 @@
     loss is 0 (from == to), so weeks compare bar for bar.
   - Week tab: a zero step reads "0" and is drawn as a thin grey tick.
   - Tests updated: core (order, all-zero week, clamping), store, app.
+
+2026-12-09  Architecture review (no version bump)
+  Looked for deepening opportunities in the code that changed most in the last two
+  months: main.rs update(), the team publishing and move code, the Week tab and
+  catalogue.rs. The report was an HTML file in the scratchpad, not in the repo.
+  Seven candidates: (1) one module to save a day, (2) a Membership module for join,
+  move, leave and "which team on this date", (3) one answer to which settings score
+  a day, (4) week figures built once, (5) a session module out of update(), (6) the
+  grid and Extend following the cycle time, (7) the CLI catalogue built from clap.
+  - Two bugs found along the way, added as tasks:
+    D-65: the grid places blocks with `% 60 / 20`, so with a 10-minute cycle two
+    blocks share a cell and one is hidden. Extend always adds 20 minutes.
+    T-29: moves.rs uses `.ok()` in mark_left and in cancel_move's reopen step. An
+    unreadable team folder means member.json is written over, or the reopen is
+    skipped while the cancel still reports success.
+  - Thinking: (1) first because every change to a day goes through it, and (2) and
+    (5) would build on it. (3) next: it is small, has no I/O and fixes a number
+    users can see (an older day can score with a different target in the app than
+    in the team).
+
+2026-12-09  T-30 done (1.1.24, commit a59be8c, tag v1.1.24)
+  One module saves a day and tells its team: oee_store::days::Days.
+  - Before: saving a day was 3 or 4 calls in a fixed order that each caller built
+    itself. The CLI told the publisher a day was saved through the reply's
+    "saved": true field, and `day delete` set it only to get the withdrawal.
+  - Days has save (never over an unreadable file, D-62), delete, publish (the day
+    or its withdrawal, then the rules republish and the outbox) and catch_up.
+    publish_day, flush_outbox, publish_recent and republish_for_rules are now
+    private to oee-store. Now::minute_for replaces the two copies of that rule.
+  - Thinking: the app has to keep publishing off the window's thread (T-18), so
+    Days is synchronous and the app's worker only decides when it runs. Moving the
+    thread into oee-store was rejected: the CLI is one-shot and would gain a thread
+    for nothing. Save and publish stay as two calls because the app does them on
+    different threads; roll-over and the minute timer publish without saving.
+  - Behaviour changes, all small: the app now also retries the outbox and checks
+    the rules on each save (as the CLI did). The minute timer sends today when a
+    day is running, otherwise just the outbox and rules work. A date that has just
+    failed isn't retried from the outbox in the same pass.
+  - Checked on a copy of examples/week: CLI start, stop and back published
+    revisions 1 to 3; with the folder away a block edit queued; back again, the next
+    save published it and emptied the outbox; delete withdrew it. The bundled app
+    published today's totals within about 30 s. Its window was behind others, so
+    only the files were checked, not the screens.
+  - Tests: 6 in days.rs, 1 app (a past-day edit is published). All pass.
+  - Not changed: publishing still uses the real date, not the practice clock.
+
+2026-12-09  D-66 done and ADR 0001 (1.1.25, commit 7420709, tag v1.1.25)
+  Review candidate 4 (week figures built once) explored and turned down as a new
+  module. A small tidy-up was done instead.
+  - Thinking: weekly.rs already shares the week maths between the Week tab and
+    report week. The copies were about 60 lines: over_capacity_rows, the
+    table-days rule, the streak and first_monday. None of them gave users different
+    numbers. One "week figures" value would be shallow: both callers would still
+    format every field. The app also loads the week and the full history on
+    different caches.
+  - Correction to the review: the rework difference only changed the Rework bar's
+    length in a week that mixes cycle times. The label is a block count.
+  - weekly.rs gained table_days, rework_minutes and streak. The app and the CLI
+    call them, and the Week tab's review list maps weekly::over_capacity.
+  - docs/adr/0001-weekly-is-the-shared-week-seam.md records the decision, so a
+    later review doesn't suggest the module again.
+  - Checked: report week on examples/week gives the same JSON before and after.
+  - Tests: 3 in weekly.rs, 1 app. All pass.
+  Still open: D-65, T-29, T-24 to T-26. Candidates 2, 3, 5 and 7 aren't tasks yet.
+  Suggested order: T-29 (can lose data), D-65, then candidate 3.
+
+2026-12-09  PRD and team plan headers (docs only, no version bump)
+  - PRD "Last updated" now 2026-12-04, the date of its last changelog entry.
+  - TEAM_PLAN status now says phase 1 is built (1.1.0 to 1.1.24) and phase 2 not
+    started; last updated 2026-12-09.
+  - Left for D-65: PRD FR-002 still says blocks are a fixed 20 minutes, against
+    FR-001 (cycle time is a setting). FR-013, FR-016, FR-017, FR-033, FR-038 and
+    FR-047 also say 20 where they mean one block.

@@ -1,6 +1,6 @@
 # Personal OEE for teams: plan
 
-**Status:** proposed, not built. **Last updated:** 2026-12-03
+**Status:** phase 1 (team pooling on a shared folder) built, 1.1.0 to 1.1.24; phase 2 (server and dashboard) not started. **Last updated:** 2026-12-09
 **Scope:** (1) team figures pooled from each member's days; (2) later, a dashboard that shows several teams side by side. Figures are **never** pooled across teams.
 **Version:** team work is a minor release, chosen by the owner (NFR-003). The first commit with team code sets the version to **1.1.0** by hand (`Cargo.toml` and `scripts/bundle.sh`; `bump-version.sh` only raises the patch). Later team tasks raise the patch as usual: 1.1.1, 1.1.2, and so on.
 

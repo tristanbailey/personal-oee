@@ -2,7 +2,7 @@
 
 **Owner:** Tristan
 **Status:** Draft — all requirements captured, no open questions
-**Last updated:** 2026-10-26
+**Last updated:** 2026-12-04
 
 ---
 
