@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Personal OEE is a Mac desktop app (Rust, eframe/egui) that tracks a working day in 20-minute blocks and scores it with OEE. Requirements are in `docs/PRD.md` (FR-/NFR- IDs); the app's task list is `docs/DESKTOP_BACKLOG.md` (D-xx IDs); the CLI contract is `docs/CLI_API.md` (C-xx IDs). Code comments cite these IDs.
+Personal OEE is a Mac desktop app (Rust, eframe/egui) that tracks a working day in blocks of one cycle time (20 minutes by default, a setting from 5 to 100) and scores it with OEE. Requirements are in `docs/PRD.md` (FR-/NFR- IDs); the app's task list is `docs/DESKTOP_BACKLOG.md` (D-xx IDs); the CLI contract is `docs/CLI_API.md` (C-xx IDs). Code comments cite these IDs.
 
 ## Commands
 
@@ -21,7 +21,7 @@ Useful env vars: `OEE_DATA_DIR` (data folder), `OEE_NOW` (fixed clock for the CL
 
 Cargo workspace of four crates, layered:
 
-- `oee-core`: pure logic, no I/O. `DayRecord` (`timeline.rs`) stores only `start`, `end`, planned windows, downtime events and per-block `edits`. **Blocks are derived** from that on a 20-minute grid, never stored, so any change to a day is a change to those fields. `Tracker` (`tracker.rs`) is the live state machine (Work / Downtime / Planned / Ended) driven by `tick(now)`. `rules.rs`, `metrics.rs`, `week.rs` hold the OEE maths (checked against PRD Appendix A in `tests/appendix_a.rs`).
+- `oee-core`: pure logic, no I/O. `DayRecord` (`timeline.rs`) stores `start`, `end`, the day's own `cycle_minutes`, planned windows, downtime events and per-block `edits` (plus `finalised` and the settings it was scored with). **Blocks are derived** from those on a grid of the day's cycle time, never stored, so any change to a day is a change to those fields; code that lays out or counts blocks must use `cycle_minutes`, not 20. `Tracker` (`tracker.rs`) is the live state machine (Work / Downtime / Planned / Ended) driven by `tick(now)`. `rules.rs`, `metrics.rs`, `week.rs` hold the OEE maths (checked against PRD Appendix A in `tests/appendix_a.rs`).
 - `oee-store`: JSON files in the data dir (`days/YYYY-MM-DD.json`, `calendar.json`, settings), lock file, clock, and the "start day" helpers shared by app and CLI.
 - `oee-cli`: the `office-oee` binary. Command definitions, the machine-readable catalogue (`catalogue.rs`) and the tests that run the binary against a temp data dir (`oee-cli/tests`). A new command needs an entry in `catalogue.rs` and `docs/CLI_API.md`.
 - `oee-app`: the egui app. `main.rs` holds `App` and the big `update()` loop (roll-over at a new date, disk reload, tick, screens); the other files are screens and widgets. Closing the window hides it; the process keeps running in the menu bar. Logic that lives inline in `update()` is hard to test, so pull it into a pure function when you change it.

@@ -289,3 +289,16 @@
     3 Extend tests in cycle.rs (30-minute day, part-block, midnight).
     All workspace tests pass. Not checked by eye in the running app.
   Next: review candidate 3 (one answer to which settings score a day).
+
+2026-12-09  Prompt audit of CLAUDE.md (docs only, no version bump)
+  - Ran /claude-api prompt-audit over the Claude Code instructions: the project
+    CLAUDE.md, ~/.claude/skills (tristan-writing-style), and, report-only, the
+    plugin and synced skills. No dated prompting (shouting, step-by-step
+    scaffolds, old-model workarounds) anywhere.
+  - Fixed two stale facts in CLAUDE.md: the app tracks blocks of one cycle time
+    (20 by default, 5 to 100), not fixed 20-minute blocks; DayRecord also stores
+    cycle_minutes, which sets the grid, so block code must use it, not 20.
+    Thinking: an agent reading the old lines would write the bug D-65 just fixed.
+  - Left alone, your call: personal-oee-prd.md is gone from the root (the "leave
+    it out of commits" line may be stale); CLAUDE.md doesn't mention the team
+    plan (T-xx IDs) or ARCHITECTURE.md. Incomplete, not wrong.
