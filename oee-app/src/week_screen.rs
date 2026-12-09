@@ -2,15 +2,13 @@
 
 use chrono::{Duration, NaiveDate};
 use eframe::egui::{self, Color32, RichText};
-use oee_core::{
-    day_result, over_capacity_days, waterfall, DayInputs, DayRecord, DayStatus, LostCategory, Metrics, Settings,
-    StepKind,
-};
+use oee_core::{day_result, waterfall, DayInputs, DayRecord, DayStatus, LostCategory, Metrics, Settings, StepKind};
 
 use crate::theme;
 use crate::tiles::{pct, week_tiles, Tile};
 
 pub use oee_store::weekly::{day_inputs, next_week, prev_week, report, week_start, working_days};
+use oee_store::weekly::{over_capacity, rework_minutes, table_days};
 
 /// "19 Oct – 25 Oct" for the week starting on `monday`.
 pub fn title(monday: NaiveDate) -> String {
@@ -99,10 +97,6 @@ fn row_values(m: &Metrics) -> [String; 4] {
 }
 
 /// Mon to Fri always; Sat and Sun only when they have a record.
-fn shown(i: usize, record: &Option<DayRecord>) -> bool {
-    i < 5 || record.is_some()
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BarKind {
     Lost,
@@ -122,15 +116,15 @@ pub struct Bar {
 }
 
 /// FR-042: minutes lost per category, then the Rework block count. Category bars
-/// are scaled to the largest; the Rework bar counts each block as one cycle (`cycle` minutes) so
-/// it sits on the same scale.
-pub fn loss_bars(totals: &DayInputs, cycle: u32) -> Vec<Bar> {
+/// are scaled to the largest; the Rework bar is sized by `rework_minutes` (each
+/// block one cycle of its own day, `weekly::rework_minutes`) so it sits on the same scale.
+pub fn loss_bars(totals: &DayInputs, rework_minutes: u32) -> Vec<Bar> {
     let largest = LostCategory::ALL
         .iter()
         .map(|c| totals.losses.get(*c))
         .max()
         .unwrap_or(0)
-        .max(totals.rework_points * cycle);
+        .max(rework_minutes);
     let scale = |minutes: u32| {
         if largest == 0 {
             0.0
@@ -158,7 +152,7 @@ pub fn loss_bars(totals: &DayInputs, cycle: u32) -> Vec<Bar> {
     bars.push(Bar {
         label: "Rework",
         value: format!("{rework} block{}", if rework == 1 { "" } else { "s" }),
-        fraction: scale(rework * cycle),
+        fraction: scale(rework_minutes),
         kind: BarKind::Rework,
     });
     bars
@@ -203,39 +197,23 @@ pub struct ReviewRow {
 
 pub const NO_OVER_CAPACITY: &str = "No over-capacity days yet.";
 
-/// FR-043: every saved day with Efficiency over 100%, newest first.
+/// FR-043: every saved day with Efficiency over 100%, newest first
+/// (`weekly::over_capacity`), as the review list shows it.
 pub fn over_capacity_rows(
     all_days: &[(NaiveDate, DayRecord)],
     today: NaiveDate,
     now: u32,
     settings: &Settings,
 ) -> Vec<ReviewRow> {
-    let scored: Vec<(&(NaiveDate, DayRecord), _, _)> = all_days
-        .iter()
-        .map(|d| {
-            let inputs = day_inputs(&d.1, d.0 == today, now, settings);
-            (d, day_result(Some(&inputs)), inputs)
-        })
-        .collect();
-    let pairs: Vec<(usize, oee_core::DayResult)> = scored
-        .iter()
-        .enumerate()
-        .map(|(i, (_, r, _))| (i, *r))
-        .collect();
-    let mut rows: Vec<ReviewRow> = over_capacity_days(&pairs)
+    over_capacity(all_days, today, now, settings)
         .into_iter()
-        .map(|&i| {
-            let ((date, _), result, inputs) = &scored[i];
-            ReviewRow {
-                date: *date,
-                label: date.format("%a %-d %b").to_string(),
-                points: format!("{}/{}", inputs.work_points, inputs.target_points),
-                efficiency: pct(result.metrics.efficiency),
-            }
+        .map(|d| ReviewRow {
+            date: d.date,
+            label: d.date.format("%a %-d %b").to_string(),
+            points: format!("{}/{}", d.inputs.work_points, d.inputs.target_points),
+            efficiency: pct(d.result.metrics.efficiency),
         })
-        .collect();
-    rows.sort_by(|a, b| b.date.cmp(&a.date));
-    rows
+        .collect()
 }
 
 /// Draw the review list. Returns the date of a Review button that was pressed.
@@ -291,11 +269,9 @@ impl WeekView {
         settings: &Settings,
     ) -> WeekView {
         let rep = report(days, today, now, settings);
-        let rows = days
-            .iter()
-            .enumerate()
-            .filter(|(i, (_, r))| shown(*i, r))
-            .map(|(_, (date, record))| {
+        let rows = table_days(days)
+            .into_iter()
+            .map(|(date, record)| {
                 let inputs = record
                     .as_ref()
                     .map(|r| day_inputs(r, *date == today, now, settings));
@@ -321,7 +297,7 @@ impl WeekView {
         WeekView {
             working_days: working_days(days),
             oee: rep.metrics.oee,
-            losses: loss_bars(&rep.totals, settings.cycle_minutes),
+            losses: loss_bars(&rep.totals, rework_minutes(days, today, now, settings)),
             waterfall: waterfall_view(&rep.totals),
             tiles: week_tiles(&rep),
             rows,
@@ -705,6 +681,23 @@ mod tests {
         // Five categories, then Rework last.
         assert_eq!(v.losses.len(), 6);
         assert_eq!(v.losses[5].label, "Rework");
+    }
+
+    #[test]
+    fn the_rework_bar_counts_each_block_at_its_own_days_cycle_time() {
+        // Monday on 20-minute blocks, Tuesday on 40: one rework block each is
+        // 60 minutes, against Monday's 20 minutes of Idle.
+        let mut mon = full_day();
+        mon.add_downtime(hm(10, 0), hm(10, 25));
+        mon.categorise(hm(10, 0), LostCategory::Idle).unwrap();
+        mon.set_rework(hm(9, 0), true).unwrap();
+        let mut tue = full_day();
+        tue.cycle_minutes = 40;
+        tue.set_rework(hm(9, 0), true).unwrap();
+        let v = build(&week([Some(mon), Some(tue), None, None, None, None, None]));
+        let by = |label| v.losses.iter().find(|b| b.label == label).unwrap();
+        assert_eq!((by("Rework").value.as_str(), by("Rework").fraction), ("2 blocks", 1.0));
+        assert!((by("Idle").fraction - 20.0 / 60.0).abs() < 1e-6, "{}", by("Idle").fraction);
     }
 
     #[test]

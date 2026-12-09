@@ -907,10 +907,7 @@ impl eframe::App for App {
                 let review = week_screen::over_capacity_rows(all, today, now_min, &core);
                 let trend = trends_screen::series(all, today, now_min, &core, range);
                 // The streak looks back over every saved week, not just the chart's range.
-                let streak = goal.map_or(0, |g| {
-                    let every = trends_screen::series_from(all, NaiveDate::MIN, today, now_min, &core);
-                    oee_core::goal_streak(&every, g, week_screen::week_start(today))
-                });
+                let streak = goal.map_or(0, |g| oee_store::weekly::streak(all, today, now_min, &core, g));
                 (Some(view), review, trend, streak)
             } else {
                 (None, Vec::new(), Vec::new(), 0)

@@ -38,7 +38,7 @@ impl Range {
 
 /// The Monday of the oldest week shown, for a chart ending at `current_monday`.
 pub fn first_monday(current_monday: NaiveDate, range: Range) -> NaiveDate {
-    current_monday - Duration::days(7 * i64::from(range.weeks() - 1))
+    oee_store::weekly::first_monday(current_monday, range.weeks())
 }
 
 /// FR-051 to FR-053: one pooled point per working week in the range. Today

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use chrono::{Duration, NaiveDate};
 use clap::{Subcommand, ValueEnum};
 use oee_core::{
-    day_result, goal_status, goal_streak, DayInputs, DayStatus, GoalStatus, LostCategory,
+    day_result, goal_status, DayInputs, DayStatus, GoalStatus, LostCategory,
 };
 use oee_store::export_range::{build_days, write_files, write_totals};
 use oee_store::weekly::{self, day_inputs, over_capacity, report as pooled, series_from, week_start};
@@ -140,8 +140,7 @@ fn day(ctx: &Context, o: &Open) -> Result<Value, CliError> {
 fn goal_json(o: &Open, oee: f64, days_counted: usize, monday: NaiveDate, today: NaiveDate, all: &[(NaiveDate, oee_core::DayRecord)], now: u32) -> Value {
     let Some(percent) = o.settings.goal.active() else { return Value::Null };
     let status = goal_status(oee, days_counted, percent, week_start(today) == monday);
-    let every = series_from(all, NaiveDate::MIN, today, now, &o.settings.core);
-    let streak = goal_streak(&every, percent, week_start(today));
+    let streak = weekly::streak(all, today, now, &o.settings.core, percent);
     json!({
         "percent": percent,
         "status": status.map(goal_name),
@@ -164,11 +163,9 @@ fn week(ctx: &Context, o: &Open, week_of: Option<&str>) -> Result<Value, CliErro
     let (today, now, core) = (ctx.now.date, ctx.now.minutes, &o.settings.core);
     let days = o.store.load_week(monday);
     let rep = pooled(&days, today, now, core);
-    let rows: Vec<Value> = days
-        .iter()
-        .enumerate()
-        .filter(|(i, (_, r))| *i < 5 || r.is_some())
-        .map(|(_, (date, record))| {
+    let rows: Vec<Value> = weekly::table_days(&days)
+        .into_iter()
+        .map(|(date, record)| {
             let inputs = record.as_ref().map(|r| day_inputs(r, *date == today, now, core));
             let result = day_result(inputs.as_ref());
             json!({

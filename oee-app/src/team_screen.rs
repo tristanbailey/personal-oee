@@ -245,7 +245,7 @@ fn view(
         today: today_report.filter(|t| t.pooled.member_days > 0).map(|t| {
             format!("Today so far: OEE {} from {} member(s)", pct(t.pooled.metrics.oee), t.pooled.members)
         }),
-        losses: week_screen::loss_bars(&r.pooled.inputs, now_setting.cycle_minutes),
+        losses: week_screen::loss_bars(&r.pooled.inputs, r.pooled.inputs.rework_points * now_setting.cycle_minutes),
         members: r.members.iter().map(|m| line(m.name.clone(), m.former, &m.totals)).collect(),
         team_row: line(format!("{} (pooled)", r.config.name), false, &r.pooled),
         people,

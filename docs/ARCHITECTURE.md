@@ -208,6 +208,7 @@ These come from reading the code. None has been reproduced in the running app.
 | A block or scoring rule | `oee-core` | Past days are rebuilt under the new rule |
 | What a day stores | `DayRecord` in `timeline.rs` | Give new fields a default; raise `FORMAT_VERSION` only if the layout changes |
 | A new saved file | `store.rs` | `clear`, `is_empty` and `check.rs` |
+| A week figure (Week tab and `report week`) | `oee-store/src/weekly.rs` | Wording stays in each caller ([ADR 0001](adr/0001-weekly-is-the-shared-week-seam.md)) |
 | Saving or publishing a day | `oee-store/src/days.rs` | The app's publishing thread (`publish_worker.rs`) only decides when |
 | A screen | `oee-app` | Save through the existing helpers |
 | A command | `oee-cli` | `catalogue.rs` and `CLI_API.md` |
