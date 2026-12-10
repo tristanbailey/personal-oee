@@ -198,20 +198,28 @@ pub(crate) fn notices_json(n: &[Notice]) -> Vec<Value> {
     n.iter().map(view::notice_json).collect()
 }
 
+/// The start of the block running at `now`, or `None` when the day has ended
+/// or `now` is outside it. `day status` reports it and `--block now` uses it.
+pub(crate) fn current_block(t: &Tracker, now: u32) -> Option<u32> {
+    let r = &t.record;
+    if matches!(t.mode(), Mode::Ended) || now < r.start || now >= r.end {
+        return None;
+    }
+    let cycle = r.cycle_minutes.max(1);
+    Some(r.start + (now - r.start) / cycle * cycle)
+}
+
 /// The state of the day: what `status` prints and every write returns.
 pub(crate) fn state_json(ctx: &Context, t: &Tracker) -> Value {
     let now = now_for(ctx, ctx.date);
     let live = t.live_record(now);
     let inputs = t.inputs_at(now);
-    let block = match t.mode() {
-        Mode::Ended => Value::Null,
-        _ if now < live.start || now >= live.end => Value::Null,
-        _ => {
+    let block = match current_block(t, now) {
+        None => Value::Null,
+        Some(start) => {
             let cycle = live.cycle_minutes;
-            let into = now - live.start;
-            let start = live.start + into / cycle * cycle;
             json!({
-                "number": into / cycle + 1,
+                "number": (start - live.start) / cycle + 1,
                 "of": live.slot_count(),
                 "start": hhmm(start),
                 "end": hhmm(start + cycle),

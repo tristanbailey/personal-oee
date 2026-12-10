@@ -3,7 +3,9 @@
 //! day can be back-filled.
 //!
 //! Blocks are addressed by start time: `10:40`, `10:40,11:00` or a range
-//! `10:40..11:20` (every block starting in that span, ends included).
+//! `10:40..11:20` (every block starting in that span, ends included). The
+//! single-block commands (`set-type`, `reset-type`, `note`) also take
+//! `--block now`: the block running at the current time.
 
 use std::collections::BTreeSet;
 
@@ -11,7 +13,7 @@ use clap::Subcommand;
 use oee_core::{Block, BlockType, BulkChange, DayRecord, EditError, LostCategory, PlannedKind};
 use serde_json::{json, Value};
 
-use crate::day::{load_tracker, notices_json, now_for, open, parse_time, save, state_json, with_saved};
+use crate::day::{current_block, load_tracker, notices_json, now_for, open, parse_time, save, state_json, with_saved};
 use crate::output::{CliError, Exit, Reply};
 use crate::view::{block_json, category_name, hhmm};
 use crate::Context;
@@ -22,7 +24,8 @@ pub enum BlockCommand {
     List,
     /// Turn a block into work, lost time, a break or a meeting.
     SetType {
-        #[arg(long, value_name = "HH:MM")]
+        /// A block's start (HH:MM), or `now` for the block running now.
+        #[arg(long, value_name = "HH:MM|now")]
         block: String,
         /// work | lost | break | meeting
         #[arg(long = "type", value_name = "TYPE")]
@@ -30,7 +33,8 @@ pub enum BlockCommand {
     },
     /// Go back to what the day's events and calendar make the block.
     ResetType {
-        #[arg(long, value_name = "HH:MM")]
+        /// A block's start (HH:MM), or `now` for the block running now.
+        #[arg(long, value_name = "HH:MM|now")]
         block: String,
     },
     /// Categorise lost blocks. All or none are changed.
@@ -51,7 +55,8 @@ pub enum BlockCommand {
     },
     /// Set a block's note; leave out --note to clear it.
     Note {
-        #[arg(long, value_name = "HH:MM")]
+        /// A block's start (HH:MM), or `now` for the block running now.
+        #[arg(long, value_name = "HH:MM|now")]
         block: String,
         #[arg(long, value_name = "TEXT")]
         note: Option<String>,
@@ -93,14 +98,10 @@ pub fn run(ctx: &Context, cmd: &BlockCommand) -> Result<Reply, CliError> {
         BlockCommand::List => list(ctx),
         BlockCommand::Uncategorised => uncategorised(ctx),
         BlockCommand::SetType { block, kind } => {
-            let start = parse_time(block, "--block")?;
             let ty = parse_type(kind)?;
-            edit(ctx, &[start], |r, s| r.set_type(s, Some(ty)))
+            edit(ctx, block, |r, s| r.set_type(s, Some(ty)))
         }
-        BlockCommand::ResetType { block } => {
-            let start = parse_time(block, "--block")?;
-            edit(ctx, &[start], |r, s| r.set_type(s, None))
-        }
+        BlockCommand::ResetType { block } => edit(ctx, block, |r, s| r.set_type(s, None)),
         BlockCommand::Categorise { blocks, category } => {
             let category = parse_category(category)?;
             edit_spec(ctx, blocks, |r, s| r.categorise(s, category))
@@ -110,9 +111,8 @@ pub fn run(ctx: &Context, cmd: &BlockCommand) -> Result<Reply, CliError> {
             edit_spec(ctx, blocks, |r, s| r.set_rework(s, on))
         }
         BlockCommand::Note { block, note } => {
-            let start = parse_time(block, "--block")?;
             let note = note.clone();
-            edit(ctx, &[start], |r, s| r.set_note(s, note.clone()))
+            edit(ctx, block, |r, s| r.set_note(s, note.clone()))
         }
         BlockCommand::Bulk { blocks, kind, category, rework } => {
             let change = bulk_change(kind.as_deref(), category.as_deref(), rework.as_deref())?;
@@ -265,17 +265,29 @@ fn uncategorised(ctx: &Context) -> Result<Reply, CliError> {
     })
 }
 
-/// Apply `change` to each start, all or nothing: the first refusal is the
-/// error and nothing is saved.
+/// Apply `change` to the one block `--block` names (a start, or `now`).
 fn edit(
     ctx: &Context,
-    starts: &[u32],
+    block: &str,
     change: impl Fn(&mut DayRecord, u32) -> Result<(), EditError>,
 ) -> Result<Reply, CliError> {
     let o = open(ctx, true)?;
     let (mut t, notices) = load_tracker(ctx, &o)?;
-    apply_strict(&mut t.record, starts, change)?;
-    finish(ctx, &o, t, starts, notices)
+    let start = if block.eq_ignore_ascii_case("now") {
+        let now = now_for(ctx, ctx.date);
+        current_block(&t, now).ok_or_else(|| {
+            CliError::new(
+                Exit::Rule,
+                "no_current_block",
+                format!("No block of {} is running at {} {}.", ctx.date, ctx.now.date, hhmm(ctx.now.minutes)),
+            )
+            .hint("`--block now` needs a day that is running now; otherwise give the block's start (`office-oee block list`).")
+        })?
+    } else {
+        parse_time(block, "--block")?
+    };
+    apply_strict(&mut t.record, &[start], change)?;
+    finish(ctx, &o, t, &[start], notices)
 }
 
 fn edit_spec(

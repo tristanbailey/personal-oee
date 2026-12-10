@@ -220,3 +220,28 @@ fn the_catalogue_describes_every_block_command() {
         assert_eq!(s.ok(&["schema", n])["ok"], true, "{n} has no schema");
     }
 }
+
+#[test]
+fn block_now_picks_the_running_block() {
+    let s = Sandbox::new("now");
+    s.day_with_a_stop();
+    // 10:47 is inside the 10:40 block of a day started at 09:00.
+    let v = s.ok(&["block", "set-type", "--block", "now", "--type", "meeting", "--now", "10:47"]);
+    assert_eq!(v["result"]["changed"][0]["start"], "10:40");
+    assert_eq!(v["result"]["changed"][0]["planned_kind"], "meeting");
+    let v = s.ok(&["block", "note", "--block", "NOW", "--note", "standup", "--now", "11:05"]);
+    assert_eq!(v["result"]["changed"][0]["start"], "11:00");
+    assert_eq!(s.block("11:00")["note"], "standup");
+    let v = s.ok(&["block", "reset-type", "--block", "now", "--now", "10:59"]);
+    assert_eq!(v["result"]["changed"][0]["start"], "10:40");
+    assert_eq!(v["result"]["changed"][0]["kind"], "work");
+}
+
+#[test]
+fn block_now_is_refused_when_no_block_is_running() {
+    let s = Sandbox::new("now-refused");
+    s.day_with_a_stop();
+    s.err(&["block", "set-type", "--block", "now", "--type", "work", "--now", "08:30"], 4, "no_current_block");
+    s.err(&["block", "set-type", "--block", "now", "--type", "work", "--now", "23:00"], 4, "no_current_block");
+    s.err(&["block", "set-type", "--block", "now", "--type", "work", "--date", "2026-11-02", "--now", "2026-11-03T10:00"], 4, "no_current_block");
+}

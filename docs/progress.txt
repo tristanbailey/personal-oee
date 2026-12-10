@@ -302,3 +302,17 @@
   - Left alone, your call: personal-oee-prd.md is gone from the root (the "leave
     it out of commits" line may be stale); CLAUDE.md doesn't mention the team
     plan (T-xx IDs) or ARCHITECTURE.md. Incomplete, not wrong.
+
+2026-12-10  C-14: `--block now` for block set-type, reset-type and note (1.1.28)
+  - Asked for: a CLI way to set the type of the block running now, for shell
+    shortcuts (Touch Bar, launcher) without looking the start up first.
+  - `day::current_block(tracker, now)` is now the one place that works out the
+    running block (start + whole cycle times, so it follows the day's start and
+    cycle time); `day status` uses it too instead of its own copy.
+  - `--block now` (any case) works for set-type, reset-type and note, since they
+    share one code path; categorise, rework and bulk keep --blocks lists.
+    Refused with no_current_block (exit 4) before the day starts, after it ends,
+    or with --date on another day. Thinking: an error beats guessing the nearest
+    block, which could quietly change the wrong one.
+  - Docs: CLI_API.md table, catalogue args, backlog C-14. 2 CLI tests.
+    All workspace tests pass (498).

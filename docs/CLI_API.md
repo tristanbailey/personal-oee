@@ -143,7 +143,7 @@ Each row says what the UI does today and which core call backs it, so the CLI ca
 | Command | Does | Backed by |
 |---|---|---|
 | `office-oee block list [--date]` | Every block: `start`, `end`, `kind` (work / lost / planned), `category`, `rework`, `note`, `uncategorised`, `counts_minutes`. | `blocks_until` |
-| `office-oee block set-type --block T --type work\|lost\|break\|meeting` | Change type. | `set_type` (D-50) |
+| `office-oee block set-type --block T --type work\|lost\|break\|meeting` | Change type. `--block now` picks the block running at the current time (C-14); this works for `reset-type` and `note` too. Refused with `no_current_block` (4) when no block of the day is running now. | `set_type` (D-50) |
 | `office-oee block reset-type --block T` | Go back to what the events and calendar say. | `set_type(None)` |
 | `office-oee block categorise --blocks T,.. --category system-down\|change-over\|idle\|management\|wait` | Categorise lost blocks. | `categorise` / `apply_bulk` |
 | `office-oee block rework --blocks T,.. [--off]` | Mark or unmark Rework. | `set_rework` / `apply_bulk` |

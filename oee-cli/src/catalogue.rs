@@ -124,13 +124,13 @@ pub const COMMANDS: &[Command] = &[
         name: "block set-type",
         summary: "Turn a block into work, lost time, a break or a meeting",
         writes: true,
-        args: &[("--block <HH:MM>", "the block's start"), ("--type <work|lost|break|meeting>", "new type")],
+        args: &[("--block <HH:MM|now>", "the block's start, or now for the running block"), ("--type <work|lost|break|meeting>", "new type")],
     },
     Command {
         name: "block reset-type",
         summary: "Go back to what the day's events and calendar make the block",
         writes: true,
-        args: &[("--block <HH:MM>", "the block's start")],
+        args: &[("--block <HH:MM|now>", "the block's start, or now for the running block")],
     },
     Command {
         name: "block categorise",
@@ -151,7 +151,7 @@ pub const COMMANDS: &[Command] = &[
         name: "block note",
         summary: "Set a block's note; no --note clears it",
         writes: true,
-        args: &[("--block <HH:MM>", "the block's start"), ("--note <TEXT>", "the note")],
+        args: &[("--block <HH:MM|now>", "the block's start, or now for the running block"), ("--note <TEXT>", "the note")],
     },
     Command {
         name: "block bulk",
