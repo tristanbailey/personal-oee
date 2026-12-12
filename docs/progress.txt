@@ -316,3 +316,18 @@
     block, which could quietly change the wrong one.
   - Docs: CLI_API.md table, catalogue args, backlog C-14. 2 CLI tests.
     All workspace tests pass (498).
+
+2026-12-12  Tower theme and a Theme picker in Settings (1.1.29)
+  - Asked for: the theme as an option on the Settings tab.
+  - Settings now has a Theme row: System / Light / Dark / Tower (radio buttons).
+    Saved as "theme" in settings.json (`ThemeChoice` in oee-store, lowercase
+    names, `#[serde(default)]` so older files load as System). Applied at start
+    and straight after Save, like the other settings.
+  - PERSONAL_OEE_THEME still wins when it names a theme, so a theme can be
+    forced for testing; an unknown value falls back to the saved choice.
+    Thinking: keeps the existing env-var workflow and the bundle tests working
+    without making the env var the only way in.
+  - Builds on the uncommitted Tower trial theme (theme.rs, grid.rs, tiles.rs);
+    Tower can now be switched on and off at runtime instead of only at launch.
+  - examples/week/settings.json regenerated with the seed command (new field).
+    All workspace tests pass (500). Committed and tagged v1.1.29.

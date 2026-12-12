@@ -92,6 +92,36 @@ impl GoalSetting {
     }
 }
 
+/// The app's colour theme. `System` follows macOS light or dark mode; `Tower`
+/// is the cream-and-ink trial theme, always light.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeChoice {
+    #[default]
+    System,
+    Light,
+    Dark,
+    Tower,
+}
+
+impl ThemeChoice {
+    pub const ALL: [ThemeChoice; 4] = [Self::System, Self::Light, Self::Dark, Self::Tower];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::System => "System",
+            Self::Light => "Light",
+            Self::Dark => "Dark",
+            Self::Tower => "Tower",
+        }
+    }
+
+    /// The `PERSONAL_OEE_THEME` spelling: `system`, `light`, `dark`, `tower`.
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.label().eq_ignore_ascii_case(value.trim()))
+    }
+}
+
 /// Everything in `settings.json`. Missing fields take their defaults.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -99,6 +129,7 @@ pub struct AppSettings {
     pub core: Settings,
     pub shortcut: Shortcut,
     pub goal: GoalSetting,
+    pub theme: ThemeChoice,
 }
 
 /// The text fields on the Settings tab.
@@ -116,6 +147,7 @@ pub struct SettingsForm {
     pub alt: bool,
     pub shift: bool,
     pub cmd: bool,
+    pub theme: ThemeChoice,
     pub error: Option<String>,
     pub saved: bool,
 }
@@ -134,6 +166,7 @@ impl SettingsForm {
             alt: s.shortcut.alt,
             shift: s.shortcut.shift,
             cmd: s.shortcut.cmd,
+            theme: s.theme,
             error: None,
             saved: false,
         }
@@ -217,6 +250,7 @@ impl SettingsForm {
             },
             shortcut,
             goal,
+            theme: self.theme,
         })
     }
 }
@@ -363,6 +397,20 @@ mod tests {
         assert!(f.parse().is_err());
         f.key = "5".into();
         assert!(f.parse().is_ok());
+    }
+
+    #[test]
+    fn the_theme_is_saved_and_older_files_follow_the_system() {
+        let s: AppSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(s.theme, ThemeChoice::System);
+        let mut f = form();
+        f.theme = ThemeChoice::Tower;
+        let s = f.parse().unwrap();
+        assert!(serde_json::to_string(&s).unwrap().contains(r#""theme":"tower""#));
+        let back: AppSettings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.theme, ThemeChoice::Tower);
+        assert_eq!(ThemeChoice::parse("Dark"), Some(ThemeChoice::Dark));
+        assert_eq!(ThemeChoice::parse("nope"), None);
     }
 
     #[test]

@@ -970,6 +970,7 @@ impl eframe::App for App {
             });
             if save_settings {
                 self.apply_settings();
+                theme::apply(ctx, self.settings.theme);
             }
             if let Some(kind) = export_now {
                 self.export_csv(kind, now);
@@ -1234,8 +1235,9 @@ fn main() -> eframe::Result<()> {
         "Personal OEE",
         options,
         Box::new(|cc| {
-            theme::apply(&cc.egui_ctx);
-            Ok(Box::new(App::new(cc.egui_ctx.clone())))
+            let app = App::new(cc.egui_ctx.clone());
+            theme::apply(&cc.egui_ctx, app.settings.theme);
+            Ok(Box::new(app))
         }),
     )
 }

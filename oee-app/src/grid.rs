@@ -184,7 +184,11 @@ fn paint_cell(ui: &mut egui::Ui, size: Vec2, cell: &Cell, selected: bool) -> boo
         }
     }
 
-    let stroke = Stroke::new(1.0_f32, accent.gamma_multiply(0.6));
+    let stroke = if pal.ink_outlines {
+        Stroke::new(2.0_f32, pal.ink)
+    } else {
+        Stroke::new(1.0_f32, accent.gamma_multiply(0.6))
+    };
     match cell.fill {
         Fill::Future | Fill::Uncategorised => dashed_outline(ui, rect, Stroke::new(1.0_f32, accent)),
         _ => {

@@ -100,7 +100,7 @@ pub fn show_banner(ui: &mut egui::Ui, banner: &Banner) {
     };
     egui::Frame::none()
         .fill(fill)
-        .stroke(Stroke::new(1.0_f32, edge))
+        .stroke(if p.ink_outlines { Stroke::new(2.0_f32, p.ink) } else { Stroke::new(1.0_f32, edge) })
         .rounding(6.0)
         .inner_margin(8.0)
         .show(ui, |ui| {
@@ -114,10 +114,11 @@ pub fn show(ui: &mut egui::Ui, tiles: &[Tile; 4]) {
         for (ui, tile) in cols.iter_mut().zip(tiles) {
             let p = theme::of(ui);
             // The OEE tile is inverted: ink for the fill, the page colour for text.
-            let (fill, ink) = if tile.inverted { (p.ink, p.bg) } else { (p.surface, p.ink) };
+            let (fill, ink) = if tile.inverted { (p.hero, p.on_hero) } else { (p.surface, p.ink) };
+            let edge = if p.ink_outlines { Stroke::new(2.5_f32, p.ink) } else { Stroke::new(1.0_f32, p.line) };
             egui::Frame::none()
                 .fill(fill)
-                .stroke(Stroke::new(1.0_f32, p.line))
+                .stroke(edge)
                 .rounding(8.0)
                 .inner_margin(10.0)
                 .show(ui, |ui| {

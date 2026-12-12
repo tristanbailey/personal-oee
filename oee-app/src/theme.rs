@@ -6,6 +6,7 @@
 //! the pairs that are used to their contrast.
 
 use eframe::egui::{self, Color32, Stroke, Visuals};
+pub use oee_store::settings::ThemeChoice;
 
 pub const fn rgb(hex: u32) -> Color32 {
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
@@ -32,6 +33,11 @@ pub struct Palette {
     pub on_fill: Color32,
     /// Text on the `accent` fill.
     pub on_accent: Color32,
+    /// Fill of the OEE tile, and the text on it.
+    pub hero: Color32,
+    pub on_hero: Color32,
+    /// Draw tiles, cells and widgets with thick ink outlines (the Tower look).
+    pub ink_outlines: bool,
 }
 
 pub const LIGHT: Palette = Palette {
@@ -52,6 +58,9 @@ pub const LIGHT: Palette = Palette {
     rework: rgb(0x7a4cae),
     on_fill: rgb(0xffffff),
     on_accent: rgb(0x15191a),
+    hero: rgb(0x15191a),
+    on_hero: rgb(0xeef0ef),
+    ink_outlines: false,
 };
 
 pub const DARK: Palette = Palette {
@@ -72,10 +81,48 @@ pub const DARK: Palette = Palette {
     rework: rgb(0xb08ae6),
     on_fill: rgb(0x15191a),
     on_accent: rgb(0x15191a),
+    hero: rgb(0xe6ebe9),
+    on_hero: rgb(0x111415),
+    ink_outlines: false,
 };
 
+/// Trial theme from the Chants of Sennaar style exploration: cream paper,
+/// dark ink outlines, teal / terracotta / ochre / lilac. Light only. Picked
+/// in Settings, or forced with `PERSONAL_OEE_THEME=tower`.
+pub const TOWER: Palette = Palette {
+    bg: rgb(0xf3e7cf),
+    surface: rgb(0xfbf4e4),
+    ink: rgb(0x2a2320),
+    muted: rgb(0x5a4b40),
+    line: rgb(0xd9c7a3),
+    accent: rgb(0xe3a73f),
+    work: rgb(0x24646a),
+    work_soft: rgb(0xa9d4d1),
+    down: rgb(0xa6432b),
+    down_soft: rgb(0xf0a988),
+    plan: rgb(0x6a55a0),
+    plan_soft: rgb(0xe6dcf0),
+    change: rgb(0x9a6a0a),
+    change_soft: rgb(0xf2d08a),
+    rework: rgb(0x7a5aa8),
+    on_fill: rgb(0xfbf4e4),
+    on_accent: rgb(0x2a2320),
+    hero: rgb(0x1c5257),
+    on_hero: rgb(0xfbf4e4),
+    ink_outlines: true,
+};
+
+static TOWER_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// True while the Tower theme is in use.
+pub fn tower_on() -> bool {
+    TOWER_ON.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn palette(dark: bool) -> Palette {
-    if dark {
+    if tower_on() {
+        TOWER
+    } else if dark {
         DARK
     } else {
         LIGHT
@@ -110,24 +157,50 @@ fn visuals(p: &Palette, base: Visuals) -> Visuals {
     }
     v.widgets.inactive.weak_bg_fill = p.surface;
     v.widgets.inactive.bg_fill = p.surface;
+    if p.ink_outlines {
+        v.window_stroke = Stroke::new(2.0_f32, p.ink);
+        v.widgets.noninteractive.bg_stroke = Stroke::new(1.5_f32, p.ink);
+        for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+            w.bg_stroke = Stroke::new(2.0_f32, p.ink);
+            w.rounding = egui::Rounding::same(6.0);
+        }
+        v.widgets.hovered.weak_bg_fill = p.accent;
+        v.widgets.hovered.bg_fill = p.accent;
+    }
     v
 }
 
-/// Install the theme for both light and dark mode. egui follows the system.
-pub fn apply(ctx: &egui::Context) {
-    ctx.set_theme(preference(std::env::var(THEME_ENV).ok().as_deref()));
+/// Install the chosen theme (Settings, D-44). `PERSONAL_OEE_THEME`, when set
+/// to a theme name, wins over the saved choice so a theme can be forced for
+/// testing. Safe to call again when the choice changes.
+pub fn apply(ctx: &egui::Context, saved: ThemeChoice) {
+    let choice = chosen(std::env::var(THEME_ENV).ok().as_deref(), saved);
+    let tower = choice == ThemeChoice::Tower;
+    TOWER_ON.store(tower, std::sync::atomic::Ordering::Relaxed);
+    if tower {
+        ctx.set_theme(egui::ThemePreference::Light);
+        ctx.set_visuals_of(egui::Theme::Light, visuals(&TOWER, Visuals::light()));
+        ctx.set_visuals_of(egui::Theme::Dark, visuals(&TOWER, Visuals::light()));
+        return;
+    }
+    ctx.set_theme(preference(choice));
     ctx.set_visuals_of(egui::Theme::Light, visuals(&LIGHT, Visuals::light()));
     ctx.set_visuals_of(egui::Theme::Dark, visuals(&DARK, Visuals::dark()));
 }
 
 pub const THEME_ENV: &str = "PERSONAL_OEE_THEME";
 
-/// `light` or `dark` force a theme; anything else follows the system.
-pub fn preference(value: Option<&str>) -> egui::ThemePreference {
-    match value {
-        Some("light") => egui::ThemePreference::Light,
-        Some("dark") => egui::ThemePreference::Dark,
-        _ => egui::ThemePreference::System,
+/// The env var's theme if it names one, else the saved choice.
+pub fn chosen(env: Option<&str>, saved: ThemeChoice) -> ThemeChoice {
+    env.and_then(ThemeChoice::parse).unwrap_or(saved)
+}
+
+/// How egui should pick light or dark for a choice (Tower draws light).
+pub fn preference(choice: ThemeChoice) -> egui::ThemePreference {
+    match choice {
+        ThemeChoice::Light | ThemeChoice::Tower => egui::ThemePreference::Light,
+        ThemeChoice::Dark => egui::ThemePreference::Dark,
+        ThemeChoice::System => egui::ThemePreference::System,
     }
 }
 
@@ -174,7 +247,7 @@ mod tests {
 
     #[test]
     fn text_has_readable_contrast_everywhere_it_is_drawn() {
-        for (name, p) in [("light", LIGHT), ("dark", DARK)] {
+        for (name, p) in [("light", LIGHT), ("dark", DARK), ("tower", TOWER)] {
             // Body text on the window and on tiles.
             for bg in [p.bg, p.surface] {
                 assert!(contrast(p.ink, bg) >= 7.0, "{name} ink on page");
@@ -190,14 +263,15 @@ mod tests {
             }
             assert!(contrast(p.on_accent, p.accent) >= 7.0, "{name} text on accent");
             // The OEE tile is the ink colour with the page colour on top.
-            assert!(contrast(p.bg, p.ink) >= 7.0, "{name} OEE tile");
+            assert!(contrast(p.bg, p.ink) >= 7.0, "{name} page on ink");
+            assert!(contrast(p.on_hero, p.hero) >= 7.0, "{name} OEE tile");
         }
     }
 
     #[test]
     fn status_colours_stand_out_from_their_soft_fills_as_outlines() {
         // Outlines and dots only need to be visible, not read.
-        for p in [LIGHT, DARK] {
+        for p in [LIGHT, DARK, TOWER] {
             for (strong, soft) in [
                 (p.work, p.work_soft),
                 (p.down, p.down_soft),
@@ -211,11 +285,24 @@ mod tests {
     }
 
     #[test]
-    fn the_theme_can_be_forced_for_testing() {
-        assert_eq!(preference(Some("dark")), egui::ThemePreference::Dark);
-        assert_eq!(preference(Some("light")), egui::ThemePreference::Light);
-        assert_eq!(preference(Some("system")), egui::ThemePreference::System);
-        assert_eq!(preference(None), egui::ThemePreference::System);
+    fn the_saved_theme_is_used_unless_the_env_var_forces_one() {
+        let saved = ThemeChoice::Tower;
+        assert_eq!(chosen(Some("dark"), saved), ThemeChoice::Dark);
+        assert_eq!(chosen(Some("light"), saved), ThemeChoice::Light);
+        assert_eq!(chosen(Some("system"), saved), ThemeChoice::System);
+        assert_eq!(chosen(None, saved), ThemeChoice::Tower);
+        assert_eq!(chosen(Some("rubbish"), ThemeChoice::Dark), ThemeChoice::Dark);
+        assert_eq!(preference(ThemeChoice::Dark), egui::ThemePreference::Dark);
+        assert_eq!(preference(ThemeChoice::Tower), egui::ThemePreference::Light);
+        assert_eq!(preference(ThemeChoice::System), egui::ThemePreference::System);
+    }
+
+    #[test]
+    fn the_default_themes_keep_their_oee_tile() {
+        // Without Tower the OEE tile is unchanged: ink fill, page-colour text.
+        assert_eq!((LIGHT.hero, LIGHT.on_hero), (LIGHT.ink, LIGHT.bg));
+        assert_eq!((DARK.hero, DARK.on_hero), (DARK.ink, DARK.bg));
+        assert!(!LIGHT.ink_outlines && !DARK.ink_outlines && TOWER.ink_outlines);
     }
 
     #[test]
