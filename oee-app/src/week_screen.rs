@@ -586,8 +586,9 @@ mod tests {
         let days = vec![(today, Some(rec.clone()))];
         // At 10:30 four blocks have finished (09:00 to 10:20), and a 25-minute stop
         // that is still running has taken one of them: 3 Work points, 1 lost block.
+        // Day minutes run to 10:20, the end of the last finished block (FR-048).
         let r = report(&days, today, hm(10, 30), &Settings::default());
-        assert_eq!(r.totals.day_minutes, 90);
+        assert_eq!(r.totals.day_minutes, 80);
         assert_eq!(r.totals.work_points, 3);
         assert_eq!(r.totals.downtime_minutes(), 20);
         // The same record on another day counts in full.
@@ -627,7 +628,7 @@ mod tests {
         let mut zero = full_day();
         zero.add_downtime(hm(9, 0), hm(17, 40)); // every block lost
         let v = build(&week([
-            Some(full_day()), // 26 of 20 points: over capacity
+            Some(full_day()), // 26 of 20 points, but 100%: worked, not over capacity
             Some(zero),
             None,
             None,
@@ -635,7 +636,7 @@ mod tests {
             None,
             None,
         ]));
-        assert_eq!(v.rows[0].pill, Some(Pill::OverCapacity));
+        assert_eq!(v.rows[0].pill, Some(Pill::Worked));
         assert_eq!(v.rows[1].pill, Some(Pill::ZeroDay));
         assert_eq!(v.rows[2].pill, Some(Pill::DayOff));
         assert_eq!(v.rows[0].points, "26/20");
@@ -750,23 +751,20 @@ mod tests {
     }
 
     #[test]
-    fn the_review_list_has_only_flagged_days_newest_first() {
+    fn days_of_blocks_never_reach_the_review_list() {
+        // A day of blocks can't do more work than its run time (FR-048), so
+        // beating the target (26/20) no longer flags it. Only imported totals
+        // (FR-056) can be over capacity.
         let mut ok = full_day();
         for h in [(10, 0), (11, 0)] {
             ok.add_downtime(hm(h.0, h.1), hm(h.0 + 1, h.1)); // 3 lost blocks each
         }
         let all = vec![
-            (d(10, 20), full_day()), // 26/20: flagged
-            (d(10, 21), ok),         // 20/20: not flagged
-            (d(10, 27), full_day()), // flagged
+            (d(10, 20), full_day()), // 26/20
+            (d(10, 21), ok),         // 20/20
+            (d(10, 27), full_day()),
         ];
-        let rows = over_capacity_rows(&all, d(11, 5), hm(12, 0), &Settings::default());
-        let got: Vec<_> = rows.iter().map(|r| (r.label.as_str(), r.points.as_str(), r.efficiency.as_str())).collect();
-        assert_eq!(
-            got,
-            vec![("Tue 27 Oct", "26/20", "130.0%"), ("Tue 20 Oct", "26/20", "130.0%")]
-        );
-        assert_eq!(rows[0].date, d(10, 27));
+        assert!(over_capacity_rows(&all, d(11, 5), hm(12, 0), &Settings::default()).is_empty());
     }
 
     #[test]

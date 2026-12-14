@@ -53,8 +53,9 @@ fn a_clean_day_is_one_worked_row() {
     let c = cells(rows[1]);
     assert_eq!(&c[0..4], ["2026-10-26", "worked", "09:00", "17:40"]);
     assert_eq!(&c[4..10], ["520", "0", "0", "26", "0", "20"]);
-    // 26 work blocks against a target of 20: over capacity.
-    assert_eq!(c[14], "true");
+    // 26 work blocks in 520 run minutes: 100%, not over capacity (FR-048).
+    assert_eq!(c[11], "1.0000");
+    assert_eq!(c[14], "false");
     assert_eq!(&c[15..], ["0", "0", "0", "0", "0"]);
 }
 

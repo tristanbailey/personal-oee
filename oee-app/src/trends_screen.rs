@@ -316,7 +316,7 @@ mod tests {
     #[test]
     fn the_chart_grows_past_100_percent_in_quarters() {
         let mut p = series(&[(d(10, 28), full())], d(10, 29), hm(17, 40), &Settings::default(), Range::Weeks4);
-        assert_eq!(y_max(&p), 1.5); // 26 work blocks against a target of 20: 130%
+        assert_eq!(y_max(&p), 1.0); // 26 work blocks in 520 run minutes: 100%
         p[0].metrics.efficiency = 0.8;
         assert_eq!(y_max(&p), 1.0);
         p[0].metrics.efficiency = 1.05;
@@ -328,8 +328,8 @@ mod tests {
         let p = series(&[(d(10, 28), full())], d(10, 29), hm(17, 40), &Settings::default(), Range::Weeks4);
         let t = tooltip(&p[0]);
         assert!(t.starts_with("26 Oct – 1 Nov · 1 working day\nOEE "), "{t}");
-        assert!(t.contains("Efficiency 130.0%"), "{t}");
-        assert!(t.ends_with("Over capacity"), "{t}");
+        assert!(t.contains("Efficiency 100.0%"), "{t}");
+        assert!(!t.contains("Over capacity"), "{t}");
     }
 
     #[test]

@@ -30,7 +30,9 @@ fn one_point_per_working_week_oldest_first() {
 
 #[test]
 fn a_week_is_pooled_not_averaged() {
-    let (a, b) = (day(20, 0), day(10, 0));
+    // Rework makes the days differ in Efficiency and Quality, so a mean of
+    // the two days' OEE and the pooled OEE come apart.
+    let (a, b) = (day(20, 0), day(10, 4));
     let s = weekly_series(vec![(1, Some(a)), (1, Some(b))]);
     let pooled = week_report([Some(&a), Some(&b)]).metrics;
     assert_eq!(s[0].metrics, pooled);
@@ -54,7 +56,9 @@ fn days_off_are_left_out_and_an_all_days_off_week_is_skipped() {
 
 #[test]
 fn over_capacity_weeks_are_flagged() {
-    let s = weekly_series(vec![(1, Some(day(26, 0))), (2, Some(day(18, 0)))]);
+    // More work minutes than run time: 27 blocks in a 520-minute day (FR-048).
+    let over = DayInputs { work_points: 27, ..day(26, 0) }.with_cycle(20);
+    let s = weekly_series(vec![(1, Some(over)), (2, Some(day(18, 0)))]);
     assert!(s[0].metrics.over_capacity);
     assert!(!s[1].metrics.over_capacity);
 }

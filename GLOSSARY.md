@@ -99,7 +99,7 @@ _Avoid_: Max points, capacity
 The share of planned working time not lost.
 
 **Efficiency**:
-Work points as a share of the target. It can go above 100%.
+The work done in the time that ran: Work points less half the Rework, as minutes, over the run time (day less planned and lost time). It goes above 100% only when the totals are wrong. The target is what to aim for and isn't part of it.
 _Avoid_: Performance, productivity
 
 **Quality**:
@@ -110,7 +110,7 @@ Availability × Efficiency × Quality for a day, a week or a team.
 _Avoid_: Score, productivity
 
 **Over-capacity**:
-A day whose Efficiency is above 100%, flagged so it can be checked and corrected.
+A day whose Efficiency is above 100%: more work than its run time, which only wrong totals can give. Flagged so it can be checked and corrected.
 _Avoid_: Overachieving
 
 **Pooled**:

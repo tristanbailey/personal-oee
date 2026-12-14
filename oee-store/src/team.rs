@@ -155,6 +155,9 @@ impl From<SavedInputs> for DayInputs {
             work_points: s.work_points,
             rework_points: s.rework_points,
             target_points: s.target_points,
+            // Set from the summary's cycle time by `with_cycle`.
+            work_minutes: 0,
+            rework_minutes: 0,
         }
     }
 }
@@ -187,7 +190,7 @@ impl TeamDaySummary {
             revision: self.revision,
             cycle_minutes: self.cycle_minutes,
             rules_version: self.rules_version,
-            inputs: self.inputs.into(),
+            inputs: DayInputs::from(self.inputs.clone()).with_cycle(self.cycle_minutes),
         }
     }
 }

@@ -79,7 +79,7 @@ pub fn banners(result: &DayResult, ended: bool) -> Vec<Banner> {
     let mut out = Vec::new();
     if result.metrics.over_capacity {
         out.push(Banner {
-            text: "Over capacity: more Work points than the target. Check the blocks are right.",
+            text: "Over capacity: more work than its run time. Check the totals are right.",
             tone: BannerTone::Warn,
         });
     }
@@ -166,14 +166,16 @@ mod tests {
             work_points: work,
             target_points: target,
             ..Default::default()
-        };
+        }
+        .with_cycle(20);
         oee_core::day_result(Some(&i))
     }
 
     #[test]
     fn over_capacity_banner_shows_above_100_percent() {
-        assert!(banners(&result(20, 20), false).is_empty());
-        let b = banners(&result(21, 20), false);
+        // 26 blocks fill a 520-minute day: 100%. 27 is more work than run time.
+        assert!(banners(&result(26, 20), false).is_empty());
+        let b = banners(&result(27, 20), false);
         assert_eq!(b.len(), 1);
         assert_eq!(b[0].tone, BannerTone::Warn);
     }

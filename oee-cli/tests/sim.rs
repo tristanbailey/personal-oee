@@ -54,9 +54,9 @@ fn prd_quality_example_is_92_9_percent() {
 }
 
 #[test]
-fn prd_oee_example_is_59_3_percent() {
+fn prd_oee_example_from_blocks_is_78_7_percent() {
     let v = passes("scenarios/prd-oee.json");
-    assert_eq!(v["result"]["final"]["metrics"]["display"]["oee"], "59.3%");
+    assert_eq!(v["result"]["final"]["metrics"]["display"]["oee"], "78.7%");
     assert_eq!(v["result"]["steps"].as_array().unwrap().len(), 7);
     assert_eq!(v["result"]["steps"][4]["result"]["mode"]["kind"], "ended");
 }

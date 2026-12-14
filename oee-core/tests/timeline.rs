@@ -311,8 +311,21 @@ fn inputs_until_clips_planned_minutes() {
 fn metrics_at_ten_on_a_fresh_day_are_not_inflated() {
     let r = day();
     let m = Metrics::from_inputs(&r.inputs_until(&Settings::default(), hm(10, 0)));
-    assert!((m.efficiency - 0.15).abs() < 1e-9);
+    // Three finished Work blocks in an hour: 100%, not 3 of the day's 20
+    // (FR-048), and not over capacity.
+    assert!((m.efficiency - 1.0).abs() < 1e-9);
     assert!(!m.over_capacity);
+}
+
+#[test]
+fn live_figures_wait_for_the_running_block_to_finish() {
+    let r = day();
+    let s = Settings::default();
+    // At 10:10 the 10:00 block is still running: the figures are those of 10:00,
+    // so Efficiency doesn't dip to 60 of 70 minutes.
+    assert_eq!(r.inputs_until(&s, hm(10, 10)), r.inputs_until(&s, hm(10, 0)));
+    let m = Metrics::from_inputs(&r.inputs_until(&s, hm(10, 10)));
+    assert!((m.efficiency - 1.0).abs() < 1e-9);
 }
 
 // D-02: a running stop shows up before it is toggled off.

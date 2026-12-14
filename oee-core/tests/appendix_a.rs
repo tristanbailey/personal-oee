@@ -25,7 +25,9 @@ fn day(
         work_points: points,
         rework_points: rework,
         target_points: 20,
+        ..Default::default()
     }
+    .with_cycle(20)
 }
 
 fn week4() -> Vec<(&'static str, DayInputs)> {
@@ -42,11 +44,11 @@ fn week4() -> Vec<(&'static str, DayInputs)> {
 fn daily_results_match_appendix_a() {
     // (availability, efficiency, quality, oee)
     let expected = [
-        (73.0, 70.0, 100.0, 51.1),
-        (70.7, 55.0, 95.5, 37.1),
-        (82.9, 75.0, 93.3, 58.0),
-        (95.3, 90.0, 100.0, 85.8),
-        (79.1, 80.0, 100.0, 63.3),
+        (73.0, 103.7, 100.0, 75.7),
+        (70.7, 72.4, 95.5, 48.9),
+        (82.9, 82.4, 93.3, 63.7),
+        (95.3, 87.8, 100.0, 83.7),
+        (79.1, 94.1, 100.0, 74.4),
     ];
     for ((date, inputs), exp) in week4().iter().zip(expected) {
         let r = day_result(Some(inputs));
@@ -62,7 +64,8 @@ fn daily_results_match_appendix_a() {
             exp,
             "{date}"
         );
-        assert!(!m.over_capacity, "{date}");
+        // Jan 20 has 14 points (280 min) in 270 min of run time (FR-048).
+        assert_eq!(m.over_capacity, *date == "Jan 20", "{date}");
     }
 }
 
@@ -85,6 +88,6 @@ fn weekly_result_matches_appendix_a() {
             pct(m.quality),
             pct(m.oee)
         ),
-        (80.5, 74.0, 98.0, 58.4)
+        (80.5, 87.9, 98.0, 69.3)
     );
 }

@@ -80,7 +80,8 @@ fn a_day_runs_from_start_to_finish() {
     assert_eq!(r["inputs"]["work_points"], 5);
     assert_eq!(r["inputs"]["target_points"], 20);
     assert_eq!(r["uncategorised_blocks"], 1);
-    assert_eq!(r["metrics"]["display"]["efficiency"], "25.0%");
+    // 100 run minutes, all of them Work (FR-048); the target of 20 is the aim.
+    assert_eq!(r["metrics"]["display"]["efficiency"], "100.0%");
     assert_eq!(r["metrics"]["status"], "worked");
 
     let v = s.ok(&["day", "finish", "--now", "17:40"]);

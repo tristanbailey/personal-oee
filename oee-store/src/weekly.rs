@@ -241,15 +241,14 @@ mod tests {
     }
 
     #[test]
-    fn over_capacity_days_are_listed_newest_first() {
-        // 08:00–20:00 is 36 blocks against a target of 30: all Work is 120%.
+    fn a_day_of_blocks_is_never_over_capacity() {
+        // 08:00–20:00 is 36 Work blocks against a target of 30, but the work
+        // fits its run time exactly: 100%, not flagged (FR-048). Only imported
+        // totals (FR-056) can do more work than their run time.
         let long = DayRecord::new(hm(8, 0), hm(20, 0), vec![]);
-        // A day with six hours lost is well under its target.
         let mut slow = rec();
         slow.add_downtime(hm(9, 0), hm(15, 0));
         let all = vec![(d(20), long.clone()), (d(21), slow), (d(22), long)];
-        let rows = over_capacity(&all, d(30), hm(12, 0), &Settings::default());
-        assert_eq!(rows.iter().map(|r| r.date).collect::<Vec<_>>(), vec![d(22), d(20)]);
-        assert_eq!((rows[0].inputs.work_points, rows[0].inputs.target_points), (36, 30));
+        assert!(over_capacity(&all, d(30), hm(12, 0), &Settings::default()).is_empty());
     }
 }

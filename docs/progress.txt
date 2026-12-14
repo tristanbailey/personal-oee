@@ -361,3 +361,22 @@
     (the export's "Aug 18" has no year) and an optional Target column, since
     the app's target rule needs start and finish times the sheet doesn't have.
     All or nothing by default, so a half-imported history can't skew ranges.
+
+2026-12-14  D-70: Efficiency is the work done in the time that ran (1.1.30)
+  - Asked for: Efficiency should measure the work done; the target is only
+    what to aim for. Owner's spreadsheet formula, Rework halved in Efficiency
+    as well as Quality (owner chose to keep the double count).
+  - DayInputs gained work_minutes / rework_minutes (blocks × the day's cycle)
+    so pooled weeks and teams weigh mixed cycle times by minutes. Thinking:
+    summing points × one cycle would be wrong across a cycle-time change.
+  - Live figures now stop at the last finished block. Thinking: with run time
+    in the denominator, the running block added minutes with no work yet, and
+    the tile would dip and recover every 20 minutes.
+  - Consequence, told to the owner: a point is a block worked, so app-logged
+    days sit near 100% Efficiency (97% average on the real 30 days, was 77.5%),
+    and weekly OEE tracks Availability. Over capacity can only come from
+    imported totals now; tests that built it from blocks now check it doesn't.
+  - Docs: PRD FR-046, FR-048, FR-050, FR-043, Appendix A, Q20, Q26, changelog;
+    GLOSSARY; examples/README (82.6%); D-69 note (sheet columns now a check).
+  - Also: export-oee.csv (the owner's real sheet) added to .gitignore.
+    501 tests pass. Not committed.

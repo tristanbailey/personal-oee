@@ -475,9 +475,17 @@ impl DayRecord {
     }
 
     /// Totals for a day still in progress (FR-044, FR-048): day minutes, planned
-    /// minutes and blocks are clipped to `until`. The target stays the full
-    /// day's target, so Efficiency reads as progress towards it.
+    /// minutes and blocks are clipped to the end of the last block finished by
+    /// `until`. Time in the block still running isn't counted yet, so the live
+    /// figures move once per block and Efficiency doesn't dip while that block
+    /// has no work to show. The target stays the full day's target.
     pub fn inputs_until(&self, settings: &Settings, until: u32) -> DayInputs {
+        let until = if until < self.end {
+            let done = until.saturating_sub(self.start) / self.cycle_minutes;
+            self.start + done * self.cycle_minutes
+        } else {
+            until
+        };
         let mut settings = *self.scored_with.as_ref().unwrap_or(settings);
         // The day's own cycle time decides its target, whatever the setting is now.
         settings.cycle_minutes = self.cycle_minutes;
@@ -504,6 +512,8 @@ impl DayRecord {
             work_points,
             rework_points,
             target_points: settings.target_points(self.start, self.end),
+            work_minutes: work_points * self.cycle_minutes,
+            rework_minutes: rework_points * self.cycle_minutes,
         }
     }
 }

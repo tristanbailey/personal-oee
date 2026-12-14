@@ -7,7 +7,7 @@ use oee_cli::{run, Env, Outcome};
 use oee_core::{day_result, hm, week_report, DayRecord, Settings};
 use oee_store::settings::AppSettings;
 use oee_store::store::Store;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 struct Sandbox {
     dir: PathBuf,
@@ -123,9 +123,9 @@ fn report_week_pools_saved_days_exactly_as_the_engine_does() {
     assert_eq!(days[0]["points"], "26/20");
     assert_eq!(days[2]["status"], "day-off");
     assert_eq!(days[2]["points"], Value::Null);
-    // Both days beat their target of 20 points.
-    let flagged: Vec<_> = r["over_capacity_days"].as_array().unwrap().iter().map(|x| x["date"].as_str().unwrap()).collect();
-    assert_eq!(flagged, ["2026-10-27", "2026-10-26"]);
+    // Both days beat their target of 20 points, but a day of blocks can't do
+    // more work than its run time, so neither is over capacity (FR-048).
+    assert_eq!(r["over_capacity_days"], json!([]));
 }
 
 #[test]

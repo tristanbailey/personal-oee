@@ -54,14 +54,15 @@ fn week4_seeds_five_days_and_the_week_report_reads_them() {
     let w = s.week();
     assert_eq!(w["days_counted"], 5);
     // Appendix A has planned times that aren't whole blocks (150 min), so the exact
-    // 58.4% is proved by oee-core/tests/appendix_a.rs. Whole blocks give the same
-    // points (74 of 100), Rework (3) and Quality (98.0%), and OEE a little lower.
+    // figures are proved by oee-core/tests/appendix_a.rs. Whole blocks give the
+    // same points (74 of 100), Rework (3) and Quality (98.0%); Efficiency is work
+    // over run time (FR-048), so it differs from Appendix A's 87.9%.
     let p = &w["pooled"];
     assert_eq!(p["inputs"]["day_minutes"], 2600);
     assert_eq!((p["inputs"]["work_points"].as_u64(), p["inputs"]["target_points"].as_u64(), p["inputs"]["rework_points"].as_u64()), (Some(74), Some(100), Some(3)));
     assert_eq!(p["metrics"]["display"]["quality"], "98.0%");
-    assert_eq!(p["metrics"]["display"]["efficiency"], "74.0%");
-    assert_eq!(p["metrics"]["display"]["oee"], "57.6%");
+    assert_eq!(p["metrics"]["display"]["efficiency"], "91.2%");
+    assert_eq!(p["metrics"]["display"]["oee"], "71.0%");
 }
 
 #[test]
@@ -78,9 +79,11 @@ fn the_other_scenarios_have_the_shape_they_name() {
     assert_eq!(d["metrics"]["status"], "zero-work");
     assert_eq!(d["metrics"]["oee"], 0.0);
 
+    // 36 points against a target of 30, but all in run time: 100%, not
+    // flagged (FR-048). Only imported totals can be over capacity now.
     s.ok(&["data", "seed", "--scenario", "over-capacity", "--yes"]);
     let w = s.week();
-    assert_eq!(w["over_capacity_days"].as_array().unwrap().len(), 1);
+    assert_eq!(w["over_capacity_days"].as_array().unwrap().len(), 0);
 
     s.ok(&["data", "seed", "--scenario", "uncategorised-day", "--yes"]);
     let v = s.ok(&["block", "uncategorised", "--date", "2026-11-02"]);
