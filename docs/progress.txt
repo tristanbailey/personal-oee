@@ -331,3 +331,33 @@
     Tower can now be switched on and off at runtime instead of only at launch.
   - examples/week/settings.json regenerated with the seed command (new field).
     All workspace tests pass (500). Committed and tagged v1.1.29.
+
+2026-12-14  FR-055 and D-67 drafted: operating ranges and forecasts (docs only)
+  - Asked for: ranges or forecasts for each metric, from the data already saved.
+  - Checked on a copy of the real data first: 30 worked days, 7 full weeks.
+    Daily XmR limits are wide (OEE about 3% to over 100%), so one day says
+    little; only 2 Dec (7 points) and 29 Oct (Quality) fell outside. Quality is
+    100% on most days, so its range is near useless. 7 weeks is thin for a band.
+  - Thinking: XmR (centre ± 2.66 × average moving range) fits OEE practice,
+    needs no tuning, and copes with small samples; minimum 10 days, 6 weeks.
+    The forecast picks baseline days at random and pools them (bootstrap), so
+    the pooling rule (FR-051) holds without a second set of maths. Fixed seed
+    keeps tests and the CLI repeatable. Baseline only at the latest cycle time,
+    since points don't compare across cycle times.
+  - PRD: FR-055 to FR-055d, a day field, Q35 (forecast vs the On track rule)
+    and Q36 (zero-work days in the baseline), changelog. Backlog: D-67.
+    No code, so no version bump. Not committed.
+  - Follow-up the same day: the owner is between jobs and wants to see the gain
+    in consistency once working again. Added FR-055e (phases) and D-68.
+    Thinking: a rolling 20-day baseline would quietly forget the before
+    period, so phases keep each period's range separate, and consistency is
+    shown as the average moving range (day-to-day spread), which narrows
+    directly as days get more regular. Before figure on record: OEE moves
+    about 23 points a day, Work points about 3.2.
+  - Then FR-056 and D-69: import about two years of daily totals from the
+    owner's Excel sheet. Thinking: the sheet has totals, not blocks, so the
+    rows are kept in imported.json and scored as DayInputs, never turned into
+    made-up blocks. The format is the D-60 totals layout with a full date
+    (the export's "Aug 18" has no year) and an optional Target column, since
+    the app's target rule needs start and finish times the sheet doesn't have.
+    All or nothing by default, so a half-imported history can't skew ranges.

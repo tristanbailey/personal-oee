@@ -200,6 +200,8 @@ A team lives in a shared folder; which team each of your dates belongs to is kep
 |---|---|
 | `office-oee data seed --scenario <name>` | Fill the data dir with a known dataset. Proposed scenarios: `appendix-a` (PRD Week 4, expected 58.4%), `empty`, `day-off-week` (old name `holiday-week` still works), `zero-work-day`, `over-capacity`, `uncategorised-day`, `streak-3`. |
 | `office-oee data reset --yes` | Delete everything in the data dir. On the real folder it needs `--real` and `--yes`. |
+| `office-oee data import totals <file.csv> [--dry-run] [--replace] [--skip-bad]` | *Planned (D-69, FR-056).* Import daily totals from a spreadsheet CSV into `imported.json`. Imports nothing if any row is refused, unless `--skip-bad`. Days logged in the app win over imported rows. |
+| `office-oee data import remove --yes` | *Planned (D-69).* Delete `imported.json`; days logged in the app are untouched. |
 | `office-oee sim run <scenario.json>` | Run a scripted day in one call (see 5.6) and print the final state plus a step log. |
 | `office-oee check` | Read every file in the data dir, report unreadable files, and recompute each day to confirm the invariants below. |
 | `office-oee commands` | JSON list of all commands, flags, value enums and exit codes. |

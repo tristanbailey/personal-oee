@@ -156,6 +156,33 @@ _All lost time is a time loss (FR-023), so every category reduces Availability t
   - A week with no counted days has no status (FR-052, FR-053).
   - **Streak** — the number of weeks in a row that met the goal, counting back from the latest week. Weeks with no counted days are skipped: they neither count nor break the streak. The current week counts when it is Met; while it is not met it is ignored, because it isn't finished. Any finished week that is Not met ends the streak.
   - With the goal off, nothing about it is shown: no status, streak or goal line on the trend chart (FR-041). Settings files saved before this requirement load with the default goal.
+- **FR-055** — **Operating range.** Each daily figure (Availability, Efficiency, Quality, OEE and Work points) has a **normal range** worked out from the person's own past days, so one day can be judged against their usual spread and not only against the goal. The method is an **XmR (individuals) chart**:
+  - **Baseline days** are the latest **20 finished, worked days** before the day being judged. Days off, zero-work days (FR-045a), days left out by hand (FR-055d) and the day in progress are not baseline days. Only days with the **same cycle time** as the latest worked day count, because points at different cycle times don't compare (FR-046a).
+  - **Centre** = the average of the baseline values. **Moving range** = the difference between each baseline day and the one before it, ignoring sign. **Limits** = centre ± **2.66 × the average moving range**.
+  - Limits stop at **0**, and at **100%** for Availability and Quality, which can't go higher. Efficiency and OEE can pass 100% (FR-048), so their upper limit is not capped.
+  - With fewer than **10** baseline days there is no range; the app says "Not enough days yet (n of 10)".
+  - A day outside the limits is **unusual** (above or below). **8 baseline days in a row** on the same side of the centre is a **shift**: the normal level has moved, and the range should be read with care.
+  - For example, 10 baseline days alternating 60% and 80% OEE give a centre of 70%, an average moving range of 20 points, and limits of 16.8% to 123.2%.
+- **FR-055a** — **Weekly band.** The weekly pooled OEE and its factors (FR-051) get the same kind of range, from the latest **12 finished weeks** with at least one counted day. It needs at least **6** such weeks. The week in progress is never part of its own band.
+- **FR-055b** — **This week's forecast.** While a week is in progress, the app projects its pooled OEE and factors at the end of the week:
+  - Days already finished count as logged. Today counts with its projected finish (FR-055c). Each **weekday left** in the week (Monday to Friday after today) is assumed to be a worked day; the app doesn't know future days off.
+  - Each weekday left takes the minutes and points of a baseline day (FR-055) picked at random, and the week is pooled as usual (FR-051). Doing this **1,000 times** gives the **projection** (the middle result) and a **likely range** (the 10th to 90th percentile). The random picks use a fixed seed, so the same data always gives the same forecast.
+  - Shown as, for example, "Projected 58% · likely 50–66%". It needs the same 10 baseline days as FR-055.
+  - It sits beside the goal status (FR-054) and does not change it.
+- **FR-055c** — **Today's forecast.** While a day is in progress, the app projects its Work points at the finish time: the points so far, plus each **open block left** (whole blocks from now to the finish, less planned blocks, FR-038) times the baseline's **Work points per open block**. The likely range uses the 10th and 90th percentile of the baseline days' rates. Shown as, for example, "On pace for 15–17 of 20". Efficiency and OEE follow from the projected points.
+- **FR-055d** — **Leave out of range.** Any finished day can be marked **"Leave out of range"**, for example a day of illness, travel or setup. It still counts in every score and report (FR-040 to FR-054); it is only left out of the baseline (FR-055) and the forecasts. Day files saved before this requirement load with the mark off.
+- **FR-055e** — **Phases.** The person can start a **new phase** from a date and give it a name, for example "Job search" or "New job", when their way of working changes. Phases follow one another; the first starts with the first saved day.
+  - Baseline days (FR-055) and weekly bands (FR-055a) never cross the start of a phase: a range uses only days from the phase of the day being judged. Until a new phase has 10 days, its days are shown against the **previous phase's range**, with a note saying so, so the first weeks can already be seen to sit inside it or not.
+  - A **phase comparison** lists each phase with its days counted, its centre and its **day-to-day spread** for each figure. The spread is the average moving range, shown with the range width (upper limit less lower limit). A smaller spread means more consistent days. For example: "Job search: OEE 64%, moves 23 points a day · New job: OEE 72%, moves 9 points a day".
+  - A phase has its own range even at a different cycle time, but a phase comparison of Work points is shown only between phases with the same cycle time.
+  - Phases are kept in `settings.json`; files saved before this requirement have one phase covering every day.
+- **FR-056** — **Imported history.** Daily totals kept before the app, for example in a spreadsheet, can be **imported** from a CSV with one row per day, in the columns of the spreadsheet totals export (D-60).
+  - An imported day has **totals only, no blocks**: day minutes, planned minutes, minutes lost per category (Change Over as counted minutes, FR-015), Work points, Rework points and cycle time. It is scored with the same formulas as any day (FR-044 to FR-050).
+  - Its **target** is the Target column when there is one. Otherwise it is the base target in Settings, plus or minus 1 per whole cycle time the day is longer or shorter than the default day (FR-047, FR-047a). Without start and finish times this can differ by 1 from the app's own rule on a day both started late and finished late, so a Target column is preferred where the target is known.
+  - A row with 0 day minutes is a **day off** (FR-045). A row with day minutes but 0 Work points is a **zero-work day** (FR-045a).
+  - Imported days count in weekly figures, trends, loss breakdowns, ranges, forecasts and phases (FR-041, FR-042, FR-051 to FR-055e), and are exported like any other day. They can't be edited block by block: a day opened from the history shows its totals and says it was imported.
+  - A day **logged in the app always wins** over an imported row for the same date; the imported row is kept but not used.
+  - Imported rows are kept apart from day files, so the history can be removed or imported again without touching days logged in the app.
 
 ## 6. Non-Functional Requirements
 _Speed, privacy, offline use, platforms._
@@ -167,11 +194,12 @@ _Speed, privacy, offline use, platforms._
 ## 7. Data Model (draft)
 _Entities and key fields._
 
-- **Day** — date, start time, finish time (default 09:00–17:40), early-start / extension minutes, total available time, target Work points (default 20), day-off flag, over-capacity flag
+- **Day** — date, start time, finish time (default 09:00–17:40), early-start / extension minutes, total available time, target Work points (default 20), day-off flag, over-capacity flag, leave-out-of-range flag (FR-055d)
 - **Block** — day, start time, length (20 min), category, Work points, Rework (yes/no, Work blocks only), notes, auto-tagged flag
 - **Category** — fixed list. Work · Lost time (System Down, Change Over, Idle, Management, Wait) · Planned Downtime (break, meeting)
 - **Stop** — start, end, duration → resulting lost blocks (FR-017)
 - **Planned Downtime** — weekday, start, end, type (break / meeting); repeats weekly
+- **Imported day** — date, day minutes, planned minutes, lost minutes per category, Work points, Rework points, cycle time, target, source line (FR-056)
 
 ## 8. Out of Scope (this version)
 - Syncing with a work calendar (e.g. Outlook / Google). Planned Downtime is entered by hand (FR-035).
@@ -180,7 +208,8 @@ _Entities and key fields._
 
 ## 9. Open Questions
 **Open**
-- _None at present._
+- Q35: Should this week's forecast (FR-055b) replace the "within 5 points" rule for **On track** (FR-054)? For now it sits beside the status and changes nothing.
+- Q36: Should zero-work days (FR-045a) be baseline days? For now they are left out: one would pull the centre down and widen every range, but leaving them out hides how often they happen.
 
 **Implementation notes (engine v0.1)**
 - Lost blocks from a stop are placed on the blocks the stop overlaps most; ties go to the earlier block.
@@ -284,3 +313,5 @@ _Weekly totals: 2,600 day min, 550 planned, 400 lost, 74 points against a target
 - 2026-12-04 — "Day off" replaces "holiday" for a day with nothing logged, whatever the reason (FR-045, FR-051 to FR-053; GLOSSARY.md). The rule itself is unchanged
 - 2026-12-04 — "Lost time" and "stop" replace "downtime" for unplanned time lost; "downtime" is kept only in Planned Downtime (FR-011 to FR-016, FR-023, FR-026, FR-027, FR-036, FR-044; GLOSSARY.md). Availability's "Downtime minutes" is now "Lost minutes". Nothing is scored differently
 - 2026-12-09 — Blocks are one cycle time long, not a fixed 20 minutes (FR-002, FR-003); Extend adds one cycle time and says how long (FR-006). FR-013, FR-016, FR-017, FR-033, FR-038 and FR-047 say "block" where they said 20 minutes. Nothing is scored differently
+- 2026-12-14 — Operating ranges for the daily and weekly figures, this week's and today's forecasts, and a mark to leave a day out of the range, and phases to compare consistency before and after a change of work (FR-055 to FR-055e; Q35, Q36)
+- 2026-12-14 — Import of daily totals from a spreadsheet, scored like any day but without blocks (FR-056)
