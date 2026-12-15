@@ -1,0 +1,46 @@
+cases:
+  - name: sha-12ef9a9
+    base: 0dadab0cedf787d5701e46127966425269c9227f
+    head: 12ef9a9f2b6f542ec33d1b979cb6a8116881a0b0
+    expected_findings:
+      - file: oee-cli/src/team.rs
+        line: 305
+        severity: important
+        summary: "Cancelling a waiting move leaves the joined team's cycle time and target in settings.json. join_team saves the team's settings at once, even when the membership only starts tomorrow, and cancel_move removes the membership without putting the person's own settings back, so the next day starts with the cancelled team's cycle time and target."
+        failure_scenario: "Own settings are a 20-minute cycle and a target of 20. Today has started, so `team join` for a team with a 30-minute cycle and a target of 12 waits for tomorrow but saves 30 and 12 now. After `team cancel-move`, tomorrow still starts on 30-minute blocks with a target of 12."
+    source: "12ef9a9f, fixed in 33ad014c (T-12)"
+  - name: sha-31e85bf
+    base: da2172b4e0f58bb7f14555c06012166209f56e0d
+    head: 31e85bfa3a1100818c67e0977eb25032cf7f9272
+    expected_findings:
+      - file: oee-app/src/publish_worker.rs
+        line: 68
+        severity: important
+        summary: "TeamNotices::note only sees results from saves. run() still returns None for Job::Minute, so when the outbox publishes a queued day in the background the couldn't-reach message is never cleared, and the next outage for that day is never shown."
+        failure_scenario: "No day is running. A past day is edited while the team folder is offline: \"Couldn't reach Team A's folder\" is shown and the day is queued. The folder comes back and the outbox publishes the day in the background, which note() never sees. The folder drops out again and the day is edited again: the text matches the last message, so nothing is shown and the person thinks it was published."
+    source: "31e85bfa, fixed in 9e0bc083 (T-27)"
+  - name: sha-cc0666e
+    base: 3c581307606511990da6fcd6ba64f4a517b8b626
+    head: cc0666e39a7066730ec5f94164a81df17c32eed0
+    expected_findings:
+      - file: oee-app/src/main.rs
+        line: 435
+        severity: important
+        summary: "TeamAction::Join saves the JoinPlan worked out when Next (Check) was pressed, with its start date and its copy of teams.json, without working it out again. If the day was started, midnight passed or teams.json changed in between, the old plan is saved: a day already running moves team, or newer membership changes are overwritten."
+        failure_scenario: "At 08:55 Next is pressed to join Team B; no day has started, so the plan starts today. At 09:00 the day is started on Team A's settings, and at 09:10 Join is pressed: the membership is saved from today, so the running day now counts for Team B."
+    source: "cc0666e3, fixed in 33ad014c (T-10)"
+  - name: sha-bf50a68
+    base: 7fca69a8ad7abcd0cbc84bb14a93da753f988bd3
+    head: bf50a6840c520d3ee57d1abbe2f5bea6405b9ad1
+    expected_findings: []
+    source: bf50a684
+  - name: sha-bcdecf0
+    base: 8423e92e7d9ab29e74b0f014538410f7fadee449
+    head: bcdecf05ef64f764062e29812694d6a6537dc103
+    expected_findings: []
+    source: bcdecf05
+  - name: sha-3434fe2
+    base: e7399cf7d20ab694852a68eeae7774e632e2f572
+    head: 3434fe23f1f81f2033b549fdaa8bd708e6a44400
+    expected_findings: []
+    source: 3434fe23
