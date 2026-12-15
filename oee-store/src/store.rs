@@ -50,7 +50,7 @@ impl Store {
                 removed += remove(entry.path())?;
             }
         }
-        for name in ["calendar.json", "settings.json", "ui.json", "teams.json", "outbox.json", "team_settings.json"] {
+        for name in ["calendar.json", "settings.json", "ui.json", "teams.json", "outbox.json", "team_settings.json", "imported.json"] {
             removed += remove(self.root.join(name))?;
         }
         Ok(removed)
@@ -59,7 +59,7 @@ impl Store {
     /// True when no day, calendar, settings or UI file is saved.
     pub fn is_empty(&self) -> bool {
         let days = fs::read_dir(self.root.join("days")).map_or(0, |d| d.flatten().count());
-        days == 0 && ["calendar.json", "settings.json", "ui.json", "teams.json", "outbox.json", "team_settings.json"].iter().all(|n| !self.root.join(n).exists())
+        days == 0 && ["calendar.json", "settings.json", "ui.json", "teams.json", "outbox.json", "team_settings.json", "imported.json"].iter().all(|n| !self.root.join(n).exists())
     }
 
     fn day_path(&self, date: NaiveDate) -> PathBuf {
@@ -106,6 +106,40 @@ impl Store {
             .collect()
     }
 
+    /// Like `load_week`, with imported days (FR-056) for dates that have no
+    /// day file. A day logged in the app always wins. An unreadable
+    /// `imported.json` counts as no imported days, as an unreadable day file
+    /// counts as no record; `check` reports it.
+    pub fn load_week_saved(&self, monday: NaiveDate) -> Vec<(NaiveDate, Option<crate::weekly::SavedDay>)> {
+        let imported = self.load_imported().unwrap_or_default();
+        self.load_week(monday)
+            .into_iter()
+            .map(|(date, record)| {
+                let day = match record {
+                    Some(r) => Some(crate::weekly::SavedDay::Logged(r)),
+                    None => imported.get(date).cloned().map(crate::weekly::SavedDay::Imported),
+                };
+                (date, day)
+            })
+            .collect()
+    }
+
+    /// Like `load_all`, with every imported day that has no day file, oldest first.
+    pub fn load_all_saved(&self) -> Vec<(NaiveDate, crate::weekly::SavedDay)> {
+        let mut imported = self.load_imported().unwrap_or_default().days;
+        let mut out: Vec<(NaiveDate, crate::weekly::SavedDay)> = self
+            .load_all()
+            .into_iter()
+            .map(|(date, r)| {
+                imported.remove(&date);
+                (date, crate::weekly::SavedDay::Logged(r))
+            })
+            .collect();
+        out.extend(imported.into_iter().map(|(date, d)| (date, crate::weekly::SavedDay::Imported(d))));
+        out.sort_by_key(|(date, _)| *date);
+        out
+    }
+
     /// Every saved day, oldest first. Unreadable files are skipped.
     pub fn list_days(&self) -> Vec<NaiveDate> {
         let Ok(dir) = fs::read_dir(self.root.join("days")) else {
@@ -120,6 +154,24 @@ impl Store {
             .collect();
         dates.sort();
         dates
+    }
+
+    /// FR-056: days imported from a spreadsheet. A missing file is an empty one.
+    pub fn load_imported(&self) -> io::Result<crate::imported::ImportedFile> {
+        Ok(read_json(&self.root.join("imported.json"))?.unwrap_or_default())
+    }
+
+    pub fn save_imported(&self, file: &crate::imported::ImportedFile) -> io::Result<()> {
+        write_json(&self.root.join("imported.json"), file)
+    }
+
+    /// Delete `imported.json`. Returns false if there was none.
+    pub fn remove_imported(&self) -> io::Result<bool> {
+        match fs::remove_file(self.root.join("imported.json")) {
+            Ok(()) => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        }
     }
 
     /// Last-open tab etc. A missing or unreadable file gives the defaults.
@@ -235,6 +287,36 @@ mod tests {
         assert_eq!(s.load_day(date(29)).unwrap(), Some(record));
         assert!(s.load_settings().unwrap().is_some());
         assert!(s.load_calendar().unwrap().is_some());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_logged_day_wins_over_an_imported_one_and_a_bad_import_file_is_ignored() {
+        use crate::imported::{ImportedDay, ImportedFile};
+        use crate::team::SavedInputs;
+        use crate::weekly::{SavedDay, Scored};
+        let (s, dir) = temp_store("saved");
+        let day = ImportedDay {
+            inputs: SavedInputs { day_minutes: 510, planned_minutes: 80, work_points: 12, target_points: 20, ..Default::default() },
+            cycle_minutes: 20,
+            target_worked_out: true,
+            source: "x.csv:2".into(),
+        };
+        let mut file = ImportedFile::default();
+        file.days.insert(date(26), day.clone());
+        file.days.insert(date(27), day.clone());
+        s.save_imported(&file).unwrap();
+        s.save_day(date(27), &DayRecord::new(hm(9, 0), hm(17, 40), vec![])).unwrap();
+
+        let week = s.load_week_saved(date(26));
+        assert_eq!(week[0].1, Some(SavedDay::Imported(day)));
+        assert!(matches!(week[1].1, Some(SavedDay::Logged(_))));
+        assert_eq!(week[2].1, None);
+        let all = s.load_all_saved();
+        assert_eq!(all.iter().map(|(d, x)| (*d, x.is_imported())).collect::<Vec<_>>(), vec![(date(26), true), (date(27), false)]);
+
+        fs::write(dir.join("imported.json"), "{ nope").unwrap();
+        assert_eq!(s.load_all_saved().len(), 1);
         let _ = fs::remove_dir_all(dir);
     }
 

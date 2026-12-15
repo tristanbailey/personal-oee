@@ -79,7 +79,7 @@ pub fn banners(result: &DayResult, ended: bool) -> Vec<Banner> {
     let mut out = Vec::new();
     if result.metrics.over_capacity {
         out.push(Banner {
-            text: "Over capacity: more Work points than the target. Check the blocks are right.",
+            text: "Over capacity: more work than its run time. Check the totals are right.",
             tone: BannerTone::Warn,
         });
     }
@@ -100,7 +100,7 @@ pub fn show_banner(ui: &mut egui::Ui, banner: &Banner) {
     };
     egui::Frame::none()
         .fill(fill)
-        .stroke(Stroke::new(1.0_f32, edge))
+        .stroke(if p.ink_outlines { Stroke::new(2.0_f32, p.ink) } else { Stroke::new(1.0_f32, edge) })
         .rounding(6.0)
         .inner_margin(8.0)
         .show(ui, |ui| {
@@ -114,10 +114,11 @@ pub fn show(ui: &mut egui::Ui, tiles: &[Tile; 4]) {
         for (ui, tile) in cols.iter_mut().zip(tiles) {
             let p = theme::of(ui);
             // The OEE tile is inverted: ink for the fill, the page colour for text.
-            let (fill, ink) = if tile.inverted { (p.ink, p.bg) } else { (p.surface, p.ink) };
+            let (fill, ink) = if tile.inverted { (p.hero, p.on_hero) } else { (p.surface, p.ink) };
+            let edge = if p.ink_outlines { Stroke::new(2.5_f32, p.ink) } else { Stroke::new(1.0_f32, p.line) };
             egui::Frame::none()
                 .fill(fill)
-                .stroke(Stroke::new(1.0_f32, p.line))
+                .stroke(edge)
                 .rounding(8.0)
                 .inner_margin(10.0)
                 .show(ui, |ui| {
@@ -165,14 +166,16 @@ mod tests {
             work_points: work,
             target_points: target,
             ..Default::default()
-        };
+        }
+        .with_cycle(20);
         oee_core::day_result(Some(&i))
     }
 
     #[test]
     fn over_capacity_banner_shows_above_100_percent() {
-        assert!(banners(&result(20, 20), false).is_empty());
-        let b = banners(&result(21, 20), false);
+        // 26 blocks fill a 520-minute day: 100%. 27 is more work than run time.
+        assert!(banners(&result(26, 20), false).is_empty());
+        let b = banners(&result(27, 20), false);
         assert_eq!(b.len(), 1);
         assert_eq!(b[0].tone, BannerTone::Warn);
     }

@@ -15,7 +15,9 @@ fn inputs(planned: u32, sd: u32, co: u32, idle: u32, mg: u32, wait: u32, points:
         work_points: points,
         rework_points: rework,
         target_points: 20,
+        ..Default::default()
     }
+    .with_cycle(20)
 }
 
 /// PRD Appendix A, Week 4.
@@ -72,7 +74,7 @@ fn three_members_pool_to_the_same_figures_as_summing_by_hand() {
     assert_eq!(t.inputs.downtime_minutes(), 400);
     assert_eq!((t.inputs.work_points, t.inputs.target_points, t.inputs.rework_points), (74, 100, 3));
     let m = t.metrics;
-    assert_eq!((pct(m.availability), pct(m.efficiency), pct(m.quality), pct(m.oee)), (80.5, 74.0, 98.0, 58.4));
+    assert_eq!((pct(m.availability), pct(m.efficiency), pct(m.quality), pct(m.oee)), (80.5, 87.9, 98.0, 69.3));
     // The same as pooling the five days as one person's week.
     assert_eq!(m, week_report(w.iter().map(Some)).metrics);
 }
@@ -119,13 +121,14 @@ fn the_highest_revision_of_a_day_wins() {
 #[test]
 fn a_zero_work_day_counts_and_pulls_the_team_down() {
     let w = week4();
-    let zero = DayInputs { work_points: 0, rework_points: 0, ..w[0] };
+    let zero = DayInputs { work_points: 0, rework_points: 0, work_minutes: 0, rework_minutes: 0, ..w[0] };
     let days = vec![day("a", "ana", 1, w[0]), day("a", "ben", 1, zero)];
     let agg = TeamAggregate::new(&team("a"), &days, twenty).unwrap();
     let t = agg.pooled(|_| true);
     assert_eq!(t.member_days, 2);
     assert_eq!(t.inputs.target_points, 40);
-    assert_eq!(pct(t.metrics.efficiency), 35.0);
+    // 280 work minutes over both days' run time, 270 + 270 (FR-048).
+    assert_eq!(pct(t.metrics.efficiency), 51.9);
 }
 
 #[test]

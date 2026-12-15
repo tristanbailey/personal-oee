@@ -8,7 +8,7 @@
 //! reads them the same in any locale.
 
 use crate::{
-    day_result, BlockKind, DayRecord, DayStatus, LostCategory, PlannedKind, Settings,
+    day_result, BlockKind, DayInputs, DayRecord, DayStatus, LostCategory, PlannedKind, Settings,
 };
 
 /// One day to export.
@@ -22,6 +22,36 @@ pub struct ExportDay {
     /// end for a finished day, and "now" for today (add a running stop to the
     /// record first).
     pub until: u32,
+    /// FR-056: the totals of a day imported from a spreadsheet, used when
+    /// there is no record. It has no blocks, start or finish.
+    pub imported: Option<ImportedTotals>,
+}
+
+/// An imported day's totals and cycle time (FR-056).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImportedTotals {
+    pub inputs: DayInputs,
+    pub cycle_minutes: u32,
+}
+
+impl ExportDay {
+    /// The day's totals: from the record up to `until`, else the imported
+    /// totals, else `None` for a day off.
+    pub fn inputs(&self, settings: &Settings) -> Option<DayInputs> {
+        match (&self.record, &self.imported) {
+            (Some(r), _) => Some(r.inputs_until(settings, self.until)),
+            (None, Some(t)) => Some(t.inputs),
+            (None, None) => None,
+        }
+    }
+
+    fn cycle_minutes(&self) -> u32 {
+        match (&self.record, &self.imported) {
+            (Some(r), _) => r.cycle_minutes,
+            (None, Some(t)) => t.cycle_minutes,
+            (None, None) => 0,
+        }
+    }
 }
 
 const EOL: &str = "\r\n";
@@ -66,7 +96,7 @@ pub fn days_csv(days: &[ExportDay], settings: &Settings) -> String {
     out.push_str(EOL);
 
     for d in days {
-        let inputs = d.record.as_ref().map(|r| r.inputs_until(settings, d.until));
+        let inputs = d.inputs(settings);
         let result = day_result(inputs.as_ref());
         let status = match result.status {
             DayStatus::DayOff => "day_off",
@@ -103,12 +133,13 @@ pub fn days_csv(days: &[ExportDay], settings: &Settings) -> String {
 }
 
 pub fn blocks_csv(days: &[ExportDay], _settings: &Settings) -> String {
-    let mut out = format!("date,block_start,block_end,type,category,rework,note,uncategorised{EOL}");
+    let mut out = format!("date,block_start,block_end,type,category,rework,note,uncategorised,no_point{EOL}");
     for d in days {
         let Some(record) = &d.record else { continue };
         for b in record.blocks_until(d.until) {
+            let no_point = matches!(b.kind, BlockKind::Work { no_point: true, .. });
             let (ty, category, rework, uncategorised) = match b.kind {
-                BlockKind::Work { rework } => ("work", "", rework, false),
+                BlockKind::Work { rework, .. } => ("work", "", rework, false),
                 BlockKind::Lost { category } => (
                     "lost",
                     // FR-027: uncategorised counts as System Down.
@@ -120,7 +151,7 @@ pub fn blocks_csv(days: &[ExportDay], _settings: &Settings) -> String {
                 BlockKind::Planned(PlannedKind::Meeting) => ("meeting", "", false, false),
             };
             out.push_str(&format!(
-                "{},{},{},{ty},{category},{rework},{},{uncategorised}{EOL}",
+                "{},{},{},{ty},{category},{rework},{},{uncategorised},{no_point}{EOL}",
                 d.date,
                 hhmm(b.start),
                 hhmm(b.end),
@@ -143,12 +174,8 @@ pub fn totals_csv(days: &[ExportDay], settings: &Settings) -> String {
     );
     for d in days {
         let (label, week) = date_label(&d.date).unwrap_or_else(|| (d.date.clone(), 0));
-        let i = d
-            .record
-            .as_ref()
-            .map(|r| r.inputs_until(settings, d.until))
-            .unwrap_or_default();
-        let cycle = d.record.as_ref().map_or(0, |r| r.cycle_minutes);
+        let i = d.inputs(settings).unwrap_or_default();
+        let cycle = d.cycle_minutes();
         out.push_str(&format!(
             "{},{week},{},{},{}",
             text(&label),

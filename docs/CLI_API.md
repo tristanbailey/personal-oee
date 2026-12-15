@@ -146,9 +146,10 @@ Each row says what the UI does today and which core call backs it, so the CLI ca
 | `office-oee block set-type --block T --type work\|lost\|break\|meeting` | Change type. `--block now` picks the block running at the current time (C-14); this works for `reset-type` and `note` too. Refused with `no_current_block` (4) when no block of the day is running now. | `set_type` (D-50) |
 | `office-oee block reset-type --block T` | Go back to what the events and calendar say. | `set_type(None)` |
 | `office-oee block categorise --blocks T,.. --category system-down\|change-over\|idle\|management\|wait` | Categorise lost blocks. | `categorise` / `apply_bulk` |
-| `office-oee block rework --blocks T,.. [--off]` | Mark or unmark Rework. | `set_rework` / `apply_bulk` |
+| `office-oee block rework --blocks T,.. [--off]` | Mark or unmark Rework. Marking clears No point. | `set_rework` / `apply_bulk` |
+| `office-oee block no-point --blocks T,.. [--off]` | Mark or unmark No point: worked, but the point wasn't earned (FR-010a). Marking clears Rework. Lost or planned blocks are refused with `not_work` (exit 4), and then nothing changes. `block list` shows `no_point` on each block, and the blocks CSV has a `no_point` column at the end. | `set_no_point` / `apply_bulk` (D-71) |
 | `office-oee block note --block T [--note "…"]` | Set a note; omit `--note` to clear. | `set_note` |
-| `office-oee block bulk --blocks T,.. (--type … \| --category … \| --rework on\|off)` | One change to many. Returns `{applied, skipped}` and each skipped block with a reason. | `apply_bulk` (D-54) |
+| `office-oee block bulk --blocks T,.. (--type … \| --category … \| --rework on\|off \| --no-point on\|off)` | One change to many. Returns `{applied, skipped}` and each skipped block with a reason. | `apply_bulk` (D-54) |
 | `office-oee block uncategorised [--date]` | Lost blocks still waiting for a category. | `uncategorised` |
 
 Category and type names are the kebab-case form of the PRD labels. `office-oee commands` lists the allowed values.
@@ -198,8 +199,10 @@ A team lives in a shared folder; which team each of your dates belongs to is kep
 
 | Command | Does |
 |---|---|
-| `office-oee data seed --scenario <name>` | Fill the data dir with a known dataset. Proposed scenarios: `appendix-a` (PRD Week 4, expected 58.4%), `empty`, `day-off-week` (old name `holiday-week` still works), `zero-work-day`, `over-capacity`, `uncategorised-day`, `streak-3`. |
+| `office-oee data seed --scenario <name>` | Fill the data dir with a known dataset. Proposed scenarios: `appendix-a` (PRD Week 4, expected 58.4% under the rules before 1.1.30; built as `week4`), `empty`, `day-off-week` (old name `holiday-week` still works), `zero-work-day`, `over-capacity`, `uncategorised-day`, `streak-3`. |
 | `office-oee data reset --yes` | Delete everything in the data dir. On the real folder it needs `--real` and `--yes`. |
+| `office-oee data import totals <file.csv> [--replace] [--skip-bad]` | Import daily totals from a spreadsheet CSV into `imported.json` (FR-056, D-69). Columns are found by header name in any order (`Date` or `Start Date`, `Total shift`, `Planned Non-Productive`, the five loss columns, `Total points`, `Rework points`, `Cycle time` or `Cycle`; optional `Target` and `Total downtime`); dates are `YYYY-MM-DD` or `DD/MM/YYYY`; a blank cell is 0. Nothing is imported if any row is refused (`rows_refused`, exit 4, naming each line and reason) unless `--skip-bad`; a missing column is `bad_import_file` (exit 4), a missing file `no_file` (exit 3). Dates imported before are replaced; a day-off row (0 day minutes) takes an earlier imported row away; `--replace` clears every earlier row first. Returns `rows_read`, `imported`, `added`, `replaced`, `days_off`, `removed`, `refused`, `warnings` (over capacity), `logged_in_app` (dates whose day file wins), `first`, `last`. Imported days then count in `report day|week|trends|goal|losses` (`report week` marks them `imported`) and `export csv` (no start, finish or blocks). `--dry-run` writes nothing. | `oee_store::imported` |
+| `office-oee data import remove --yes` | Delete `imported.json`; days logged in the app are untouched. Returns `removed` and the number of `days` it held. | `Store::remove_imported` (D-69) |
 | `office-oee sim run <scenario.json>` | Run a scripted day in one call (see 5.6) and print the final state plus a step log. |
 | `office-oee check` | Read every file in the data dir, report unreadable files, and recompute each day to confirm the invariants below. |
 | `office-oee commands` | JSON list of all commands, flags, value enums and exit codes. |

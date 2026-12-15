@@ -96,9 +96,16 @@ pub fn rows(record: &DayRecord, now: u32, mode: Mode) -> Vec<Row> {
             _ if current && in_downtime => (Fill::Lost, "Stopped…".into()),
             BlockKind::Work { .. } if current => (Fill::Work, "In progress".into()),
             BlockKind::Work { .. } if !finished => (Fill::Future, String::new()),
-            BlockKind::Work { rework } => (
+            BlockKind::Work { rework, no_point } => (
                 Fill::Work,
-                if rework { "Rework" } else { "Work" }.into(),
+                if no_point {
+                    "No point"
+                } else if rework {
+                    "Rework"
+                } else {
+                    "Work"
+                }
+                .into(),
             ),
             BlockKind::Lost { category: None } => (Fill::Uncategorised, "Categorise".into()),
             BlockKind::Lost {
@@ -111,7 +118,7 @@ pub fn rows(record: &DayRecord, now: u32, mode: Mode) -> Vec<Row> {
             end: b.end,
             fill,
             label,
-            rework: matches!(b.kind, BlockKind::Work { rework: true }),
+            rework: matches!(b.kind, BlockKind::Work { rework: true, .. }),
             has_note: b.note.is_some(),
             current,
         };
@@ -184,7 +191,11 @@ fn paint_cell(ui: &mut egui::Ui, size: Vec2, cell: &Cell, selected: bool) -> boo
         }
     }
 
-    let stroke = Stroke::new(1.0_f32, accent.gamma_multiply(0.6));
+    let stroke = if pal.ink_outlines {
+        Stroke::new(2.0_f32, pal.ink)
+    } else {
+        Stroke::new(1.0_f32, accent.gamma_multiply(0.6))
+    };
     match cell.fill {
         Fill::Future | Fill::Uncategorised => dashed_outline(ui, rect, Stroke::new(1.0_f32, accent)),
         _ => {

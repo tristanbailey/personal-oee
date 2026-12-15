@@ -110,7 +110,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         name: "block list",
-        summary: "Every block: start, end, kind, category, rework, note, uncategorised, finished",
+        summary: "Every block: start, end, kind, category, rework, no_point, note, uncategorised, finished",
         writes: false,
         args: &[],
     },
@@ -148,6 +148,12 @@ pub const COMMANDS: &[Command] = &[
         args: &[("--blocks <T,..|T..T>", "start times"), ("--off", "unmark instead")],
     },
     Command {
+        name: "block no-point",
+        summary: "Mark Work blocks as No point: worked, but the point wasn't earned; clears Rework (--off unmarks); all or none are changed",
+        writes: true,
+        args: &[("--blocks <T,..|T..T>", "start times"), ("--off", "unmark instead")],
+    },
+    Command {
         name: "block note",
         summary: "Set a block's note; no --note clears it",
         writes: true,
@@ -161,7 +167,8 @@ pub const COMMANDS: &[Command] = &[
             ("--blocks <T,..|T..T>", "start times"),
             ("--type <work|lost|break|meeting>", "or"),
             ("--category <name>", "or"),
-            ("--rework <on|off>", "exactly one of the three"),
+            ("--rework <on|off>", "or"),
+            ("--no-point <on|off>", "exactly one of the four"),
         ],
     },
     Command {
@@ -220,6 +227,22 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "data reset",
         summary: "Delete every saved day, the calendar, settings and UI state",
+        writes: true,
+        args: &[("--yes", "required to confirm")],
+    },
+    Command {
+        name: "data import totals",
+        summary: "Import daily totals from a spreadsheet CSV into imported.json (FR-056); nothing is imported if a row is refused, unless --skip-bad",
+        writes: true,
+        args: &[
+            ("<file>", "CSV in the spreadsheet totals layout, with full dates (YYYY-MM-DD or DD/MM/YYYY)"),
+            ("--replace", "clear every earlier imported row first"),
+            ("--skip-bad", "import the good rows and list the refused ones"),
+        ],
+    },
+    Command {
+        name: "data import remove",
+        summary: "Delete imported.json; days logged in the app are untouched",
         writes: true,
         args: &[("--yes", "required to confirm")],
     },
@@ -395,14 +418,14 @@ pub fn schema_for(name: &str) -> Option<Value> {
         ])))]),
         "block list" => object(&[
             ("date", string()),
-            ("blocks", json!({ "type": "array", "description": "start, end, kind (work|lost|planned), rework, category, planned_kind, uncategorised, note, finished" })),
+            ("blocks", json!({ "type": "array", "description": "start, end, kind (work|lost|planned), rework, no_point, category, planned_kind, uncategorised, note, finished" })),
         ]),
         "block uncategorised" => object(&[
             ("date", string()),
             ("count", json!({ "type": "integer" })),
             ("blocks", json!({ "type": "array", "description": "the same block objects as `block list`" })),
         ]),
-        "block set-type" | "block reset-type" | "block categorise" | "block rework" | "block note" | "block bulk" => {
+        "block set-type" | "block reset-type" | "block categorise" | "block rework" | "block no-point" | "block note" | "block bulk" => {
             block_edit_schema(name)
         }
         "calendar list" => object(&[("entries", json!({ "type": "array", "description": "id, day, from, to, kind, label, counts_as ({from,to,minutes} or null)" }))]),
@@ -429,6 +452,23 @@ pub fn schema_for(name: &str) -> Option<Value> {
         ]),
         "data seed" => object(&[("scenario", string()), ("days", json!({ "type": "array", "description": "the dates written" })), ("saved", json!({ "type": "boolean" }))]),
         "data reset" => object(&[("removed_files", json!({ "type": "integer" })), ("saved", json!({ "type": "boolean" }))]),
+        "data import totals" => object(&[
+            ("file", string()),
+            ("rows_read", json!({ "type": "integer" })),
+            ("imported", json!({ "type": "integer", "description": "worked and zero-work days in the file" })),
+            ("added", json!({ "type": "integer" })),
+            ("replaced", json!({ "type": "integer", "description": "dates that already had an imported row" })),
+            ("days_off", json!({ "type": "integer" })),
+            ("removed", json!({ "type": "integer", "description": "earlier imported rows taken away by a day-off row" })),
+            ("refused", json!({ "type": "array", "description": "line, reason (only with --skip-bad)" })),
+            ("warnings", json!({ "type": "array", "description": "line, reason: imported, but over capacity" })),
+            ("logged_in_app", json!({ "type": "array", "description": "dates with a day file, which wins over the imported row" })),
+            ("first", string()),
+            ("last", string()),
+            ("imported_days_total", json!({ "type": "integer" })),
+            ("saved", json!({ "type": "boolean" })),
+        ]),
+        "data import remove" => object(&[("removed", json!({ "type": "boolean" })), ("days", json!({ "type": "integer" })), ("saved", json!({ "type": "boolean" }))]),
         "check" => object(&[
             ("healthy", json!({ "type": "boolean" })),
             ("files_checked", json!({ "type": "integer" })),

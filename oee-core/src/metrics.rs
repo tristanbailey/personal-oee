@@ -18,13 +18,34 @@ pub struct DayInputs {
     pub work_points: u32,
     /// Work blocks marked as Rework (FR-019, FR-020).
     pub rework_points: u32,
-    /// Daily target, 20 by default (FR-046, FR-047).
+    /// Daily target, 20 by default (FR-046, FR-047). What to aim for; not
+    /// part of Efficiency.
     pub target_points: u32,
+    /// Work blocks × the day's cycle time (FR-048). Kept in minutes so a
+    /// pooled week weighs days with different cycle times correctly.
+    pub work_minutes: u32,
+    /// Rework blocks × the day's cycle time (FR-048).
+    pub rework_minutes: u32,
 }
 
 impl DayInputs {
     pub fn downtime_minutes(&self) -> u32 {
         self.losses.total()
+    }
+
+    /// Run time (FR-048): day minutes less Planned Downtime and lost minutes.
+    pub fn run_minutes(&self) -> u32 {
+        self.day_minutes
+            .saturating_sub(self.planned_minutes)
+            .saturating_sub(self.downtime_minutes())
+    }
+
+    /// Sets the work and rework minutes from the points at one cycle time,
+    /// for totals that were built from points alone (one day, one cycle).
+    pub fn with_cycle(mut self, cycle_minutes: u32) -> Self {
+        self.work_minutes = self.work_points * cycle_minutes;
+        self.rework_minutes = self.rework_points * cycle_minutes;
+        self
     }
 }
 
@@ -36,6 +57,8 @@ impl AddAssign for DayInputs {
         self.work_points += o.work_points;
         self.rework_points += o.rework_points;
         self.target_points += o.target_points;
+        self.work_minutes += o.work_minutes;
+        self.rework_minutes += o.rework_minutes;
     }
 }
 
@@ -62,7 +85,8 @@ impl Metrics {
     /// Apply the formulas to a set of totals. Zero Work points gives all zeros.
     ///
     /// - FR-044: `Availability = (day − planned − downtime) / (day − planned)`
-    /// - FR-048: `Efficiency = work / target`
+    /// - FR-048: `Efficiency = (work − 0.5 × rework) × cycle / run time`,
+    ///   in minutes; the target is only what to aim for
     /// - FR-049: `Quality = (work − 0.5 × rework) / work`
     /// - FR-050: `OEE = Availability × Efficiency × Quality`
     pub fn from_inputs(i: &DayInputs) -> Metrics {
@@ -77,13 +101,15 @@ impl Metrics {
             0.0
         };
 
-        let work = f64::from(i.work_points);
-        let efficiency = if i.target_points > 0 {
-            work / f64::from(i.target_points)
+        let run = f64::from(i.run_minutes());
+        let rework_minutes = f64::from(i.rework_minutes.min(i.work_minutes));
+        let efficiency = if run > 0.0 {
+            ((f64::from(i.work_minutes) - REWORK_LOSS * rework_minutes) / run).max(0.0)
         } else {
             0.0
         };
 
+        let work = f64::from(i.work_points);
         let rework = f64::from(i.rework_points.min(i.work_points));
         let quality = (work - REWORK_LOSS * rework) / work;
 

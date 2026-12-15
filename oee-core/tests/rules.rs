@@ -70,15 +70,17 @@ fn prd_examples() {
         work_points: 14,
         rework_points: 2,
         target_points: 20,
-    };
+        ..Default::default()
+    }
+    .with_cycle(20);
     let m = Metrics::from_inputs(&i);
     assert_eq!(pct(m.availability), 91.3);
-    // FR-048: 14 / 20.
-    assert_eq!(pct(m.efficiency), 70.0);
+    // FR-048: 14 points less 1 for Rework, × 20 min = 260 of 420 run minutes.
+    assert_eq!(pct(m.efficiency), 61.9);
     // FR-049 example: (14 − 1) / 14 → 92.9%.
     assert_eq!(pct(m.quality), 92.9);
-    // FR-050 example → 59.3% (exact; multiplying the rounded figures gives 59.4).
-    assert_eq!(pct(m.oee), 59.3);
+    // FR-050 example → 52.5%.
+    assert_eq!(pct(m.oee), 52.5);
 }
 
 #[test]
@@ -86,18 +88,17 @@ fn over_capacity_flag() {
     let i = DayInputs {
         day_minutes: 520,
         planned_minutes: 0,
-        work_points: 21,
+        work_points: 27,
         target_points: 20,
         ..Default::default()
-    };
+    }
+    .with_cycle(20);
+    // FR-048: 27 blocks (540 min) in 520 run minutes.
     let r = day_result(Some(&i));
     assert!(r.metrics.over_capacity);
-    assert_eq!(pct(r.metrics.efficiency), 105.0);
+    assert_eq!(pct(r.metrics.efficiency), 103.8);
 
-    let normal = day_result(Some(&DayInputs {
-        work_points: 20,
-        ..i
-    }));
+    let normal = day_result(Some(&DayInputs { work_points: 26, ..i }.with_cycle(20)));
     assert!(
         !normal.metrics.over_capacity,
         "exactly 100% is not over capacity"
@@ -122,6 +123,7 @@ fn day_off_and_zero_work_days() {
         work_points: 0,
         rework_points: 0,
         target_points: 20,
+        ..Default::default()
     };
     let r = day_result(Some(&down));
     assert_eq!(r.status, DayStatus::ZeroWork);
@@ -136,7 +138,9 @@ fn normal_day() -> DayInputs {
         work_points: 15,
         rework_points: 1,
         target_points: 20,
+        ..Default::default()
     }
+    .with_cycle(20)
 }
 
 #[test]
@@ -157,12 +161,16 @@ fn week_counts_zero_work_days() {
         losses: LossMinutes::new(460, 0, 0, 0, 0),
         work_points: 0,
         rework_points: 0,
+        work_minutes: 0,
+        rework_minutes: 0,
         ..d
     };
     let w = week_report([Some(&d), Some(&zero)]);
     assert_eq!(w.days_counted, 2);
     assert_eq!(w.totals.target_points, 40);
-    assert_eq!(pct(w.metrics.efficiency), 37.5);
+    // A full day of System Down has no run time, so it lowers Availability,
+    // not Efficiency: 290 work minutes of 400 run minutes (FR-048).
+    assert_eq!(pct(w.metrics.efficiency), 72.5);
 }
 
 #[test]

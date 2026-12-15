@@ -6,3 +6,6 @@ examples/*/.lock
 
 # Separate repo: react-oee has its own git history
 /react-oee/
+
+# Personal data exports, never committed
+/export-oee.csv

@@ -17,8 +17,9 @@ _What the system is and the problem it solves._
 ## 2. Goals & Success Measures
 _What "working" looks like._
 
-- The aim is **100% Efficiency**: 20 Work points on a default day.
-- Current baseline: **12–14 points** a day, around 60–70% Efficiency.
+- The aim is the **target**: 20 Work points on a default day (FR-046).
+- Efficiency measures the work done in the time that ran, not progress to the target (FR-048).
+- Baseline when the target was set: **12–14 points** a day.
 
 ## 3. OEE Model
 _How Overall Equipment Effectiveness is applied to personal work._
@@ -26,7 +27,7 @@ _How Overall Equipment Effectiveness is applied to personal work._
 | Factor | Personal definition | How it's measured |
 |---|---|---|
 | Availability | Share of planned time not lost | See FR-044 |
-| Performance (Efficiency) | Work points against a daily target | Work points ÷ Target (default 20) (FR-046 to FR-048) |
+| Performance (Efficiency) | Work done in the time that ran | (Work − 0.5 × Rework) × cycle time ÷ run time (FR-048) |
 | Quality | Work not lost to errors | (Work − 0.5 × Rework) ÷ Work (FR-049) |
 
 **OEE = Availability × Efficiency × Quality** (FR-050)
@@ -90,6 +91,7 @@ _All lost time is a time loss (FR-023), so every category reduces Availability t
 
 ### 5.3 Scoring
 - **FR-010** — A completed Work block = **1 Work point**.
+- **FR-010a** — A Work block can be marked **No point**: it was worked, but the cycle's work wasn't finished, so it scores **no Work point**. Its minutes still count as run time, so Efficiency drops (FR-048), as it did in the owner's spreadsheet. The mark is optional and can be set or cleared later. A block can't be both No point and Rework, since Rework is a mark on a point that was earned: setting one clears the other. A day whose Work blocks are all marked No point has 0 Work points and is a zero-work day (FR-045a).
 - **FR-018** — **Rework** marks work spent on errors or corrections.
 - **FR-019** — Rework is a **manual, optional** mark on a **Work** block. Each Work block can carry at most one.
 - **FR-020** — Each mark counts as **1 rework** in tallies and reports.
@@ -103,7 +105,7 @@ _All lost time is a time loss (FR-023), so every category reduces Availability t
 
   - _Example:_ 14 Work points, 2 Rework → (14 − 1) / 14 = **92.9%**
 - **FR-050** — **OEE = Availability × Efficiency × Quality**
-  - _Example:_ 91.3% × 70% × 92.9% = **59.3%** (calculated from unrounded values)
+  - _Example:_ 91.3% × 61.9% × 92.9% = **52.5%** (calculated from unrounded values; FR-044, FR-048, FR-049 examples)
 
 - **FR-044** — **Availability formula:**
 
@@ -115,16 +117,20 @@ _All lost time is a time loss (FR-023), so every category reduces Availability t
   - _Example:_ 520-minute day, 60 min planned, 2 lost blocks (40 min) → (520 − 60 − 40) / (520 − 60) = 420 / 460 = **91.3%**
 - **FR-045** — **Day-off rule:** a day with **nothing logged at all** (the timer never started) counts as a **day off**, whatever the reason: a weekend, a holiday, sick leave. All values show **0**, the maths is **skipped**, and the day is excluded from weekly figures (FR-052).
 - **FR-045a** — **Zero-work day:** a day with time logged but **0 Work points**, such as a full day of System Down, is a **0% working day**, not a day off. **All values** (Availability, Efficiency, Quality, OEE) show **0**. The day **counts** in weekly figures: its minutes and target are added to the week's totals.
-- **FR-046** — **Efficiency** (the Performance factor) uses a daily constant: **target Work points per day**, with a default of **20**.
+- **FR-046** — Each day has a **target**: the Work points to aim for, with a default of **20**. The target is shown beside the points (for example "13 of 20 points") and used by goals and forecasts; it is **not part of Efficiency** (FR-048).
 - **FR-046a** — **Target and cycle time go together.** The target is a number of Work points, and a point is one block, so a change of cycle time usually needs a new target. Next to the target, Settings shows the **most points possible in a normal day**: the whole blocks between the default start and finish (26 at 20 minutes, 13 at 40). A target above that gets a **warning that it can't be reached in a normal day**, but it is **still saved**: the person (or, for a team, the team) decides. Changing the cycle time does not change the target by itself.
 - **FR-047** — On a day with extra time, from an **early start or a late finish**, the target **rises by 1 point per extra block** (20 minutes by default). For example, starting at 08:40 and finishing at 18:20 (+60 min) gives a target of 23.
 - **FR-047a** — On a **shorter** day, from a **late start or an early finish**, the target **drops by 1 point per 20 minutes missed**. For example, 09:20–17:00 (−60 min) gives a target of 17. Part-blocks don't count either way, and gains and losses net off (08:40–17:20 stays at 20).
-- **FR-048** — Efficiency **can exceed 100%**. When it does, the day gets an **over-capacity flag**.
+- **FR-048** — **Efficiency** (the Performance factor) is the **work done in the time that ran**:
 
-  **Formula (confirmed):** `Efficiency = Work points / Target points`
+  **Formula (confirmed 2026-12-14):** `Efficiency = (Work points − 0.5 × Rework points) × cycle time / Run time`, where `Run time = Day minutes − Planned Downtime minutes − Lost minutes`
 
-  - 100% means hitting the target, 20 points on a default day.
-  - Typical days achieve **12–14 points**, which is **60–70%** Efficiency.
+  - A Work point is a block worked, so the top line is minutes of work, less half a block for each Rework (as in Quality, FR-021). Rework so counts in both Efficiency and Quality, as in the owner's spreadsheet.
+  - _Example:_ the FR-044 day, 14 Work points and 2 Rework: (14 − 1) × 20 / 420 = **61.9%**.
+  - A week or a team pools the minutes (FR-051), so days with different cycle times weigh correctly.
+  - On a day logged in blocks, every block is Work, Lost or Planned, so Efficiency is close to 100%; Rework, Change Over counted as half a block (FR-015) and a leftover part-block bring it down. Lower figures come from totals entered or imported (FR-056) where points were counted apart from time.
+  - While a day is in progress, figures count up to the end of the last finished block, so Efficiency doesn't dip while the running block has no work to show yet.
+  - Efficiency **can exceed 100%** only when the totals hold more work than run time, which points at wrong totals. Such a day gets an **over-capacity flag** (FR-043).
 
 ### 5.4 Planned Downtime Calendar
 - **FR-030** — A **weekly calendar** sets **Planned Downtime**.
@@ -141,7 +147,7 @@ _All lost time is a time loss (FR-023), so every category reduces Availability t
 - **FR-040** — **Daily OEE** report: Availability, Efficiency, Quality and overall OEE for the day.
 - **FR-041** — **Weekly trends** report: OEE and its factors over time.
 - **FR-042** — **Loss breakdown** report: lost time by category, plus Rework counts.
-- **FR-043** — **Over-capacity** report: lists every flagged day (FR-048) so it can be reviewed and corrected, for example by recategorising blocks.
+- **FR-043** — **Over-capacity** report: lists every flagged day (FR-048) so it can be reviewed and corrected, for example by fixing imported totals.
 - **FR-051** — **Weekly figures are pooled, not averaged.** Minutes and points from every day except days off are added together, then the formulas are applied once:
   - Weekly Availability uses the summed Day, Planned Downtime and Lost minutes.
   - Weekly Efficiency = summed Work points ÷ summed daily targets.
@@ -156,6 +162,33 @@ _All lost time is a time loss (FR-023), so every category reduces Availability t
   - A week with no counted days has no status (FR-052, FR-053).
   - **Streak** — the number of weeks in a row that met the goal, counting back from the latest week. Weeks with no counted days are skipped: they neither count nor break the streak. The current week counts when it is Met; while it is not met it is ignored, because it isn't finished. Any finished week that is Not met ends the streak.
   - With the goal off, nothing about it is shown: no status, streak or goal line on the trend chart (FR-041). Settings files saved before this requirement load with the default goal.
+- **FR-055** — **Operating range.** Each daily figure (Availability, Efficiency, Quality, OEE and Work points) has a **normal range** worked out from the person's own past days, so one day can be judged against their usual spread and not only against the goal. The method is an **XmR (individuals) chart**:
+  - **Baseline days** are the latest **20 finished, worked days** before the day being judged. Days off, zero-work days (FR-045a), days left out by hand (FR-055d) and the day in progress are not baseline days. Only days with the **same cycle time** as the latest worked day count, because points at different cycle times don't compare (FR-046a).
+  - **Centre** = the average of the baseline values. **Moving range** = the difference between each baseline day and the one before it, ignoring sign. **Limits** = centre ± **2.66 × the average moving range**.
+  - Limits stop at **0**, and at **100%** for Availability and Quality, which can't go higher. Efficiency and OEE can pass 100% (FR-048), so their upper limit is not capped.
+  - With fewer than **10** baseline days there is no range; the app says "Not enough days yet (n of 10)".
+  - A day outside the limits is **unusual** (above or below). **8 baseline days in a row** on the same side of the centre is a **shift**: the normal level has moved, and the range should be read with care.
+  - For example, 10 baseline days alternating 60% and 80% OEE give a centre of 70%, an average moving range of 20 points, and limits of 16.8% to 123.2%.
+- **FR-055a** — **Weekly band.** The weekly pooled OEE and its factors (FR-051) get the same kind of range, from the latest **12 finished weeks** with at least one counted day. It needs at least **6** such weeks. The week in progress is never part of its own band.
+- **FR-055b** — **This week's forecast.** While a week is in progress, the app projects its pooled OEE and factors at the end of the week:
+  - Days already finished count as logged. Today counts with its projected finish (FR-055c). Each **weekday left** in the week (Monday to Friday after today) is assumed to be a worked day; the app doesn't know future days off.
+  - Each weekday left takes the minutes and points of a baseline day (FR-055) picked at random, and the week is pooled as usual (FR-051). Doing this **1,000 times** gives the **projection** (the middle result) and a **likely range** (the 10th to 90th percentile). The random picks use a fixed seed, so the same data always gives the same forecast.
+  - Shown as, for example, "Projected 58% · likely 50–66%". It needs the same 10 baseline days as FR-055.
+  - It sits beside the goal status (FR-054) and does not change it.
+- **FR-055c** — **Today's forecast.** While a day is in progress, the app projects its Work points at the finish time: the points so far, plus each **open block left** (whole blocks from now to the finish, less planned blocks, FR-038) times the baseline's **Work points per open block**. The likely range uses the 10th and 90th percentile of the baseline days' rates. Shown as, for example, "On pace for 15–17 of 20". Efficiency and OEE follow from the projected points.
+- **FR-055d** — **Leave out of range.** Any finished day can be marked **"Leave out of range"**, for example a day of illness, travel or setup. It still counts in every score and report (FR-040 to FR-054); it is only left out of the baseline (FR-055) and the forecasts. Day files saved before this requirement load with the mark off.
+- **FR-055e** — **Phases.** The person can start a **new phase** from a date and give it a name, for example "Job search" or "New job", when their way of working changes. Phases follow one another; the first starts with the first saved day.
+  - Baseline days (FR-055) and weekly bands (FR-055a) never cross the start of a phase: a range uses only days from the phase of the day being judged. Until a new phase has 10 days, its days are shown against the **previous phase's range**, with a note saying so, so the first weeks can already be seen to sit inside it or not.
+  - A **phase comparison** lists each phase with its days counted, its centre and its **day-to-day spread** for each figure. The spread is the average moving range, shown with the range width (upper limit less lower limit). A smaller spread means more consistent days. For example: "Job search: OEE 64%, moves 23 points a day · New job: OEE 72%, moves 9 points a day".
+  - A phase has its own range even at a different cycle time, but a phase comparison of Work points is shown only between phases with the same cycle time.
+  - Phases are kept in `settings.json`; files saved before this requirement have one phase covering every day.
+- **FR-056** — **Imported history.** Daily totals kept before the app, for example in a spreadsheet, can be **imported** from a CSV with one row per day, in the columns of the spreadsheet totals export (D-60).
+  - An imported day has **totals only, no blocks**: day minutes, planned minutes, minutes lost per category (Change Over as counted minutes, FR-015), Work points, Rework points and cycle time. It is scored with the same formulas as any day (FR-044 to FR-050).
+  - Its **target** is the Target column when there is one. Otherwise it is the base target in Settings, plus or minus 1 per whole cycle time the day is longer or shorter than the default day (FR-047, FR-047a). Without start and finish times this can differ by 1 from the app's own rule on a day both started late and finished late, so a Target column is preferred where the target is known.
+  - A row with 0 day minutes is a **day off** (FR-045). A row with day minutes but 0 Work points is a **zero-work day** (FR-045a).
+  - Imported days count in weekly figures, trends, loss breakdowns, ranges, forecasts and phases (FR-041, FR-042, FR-051 to FR-055e), and are exported like any other day. They can't be edited block by block: a day opened from the history shows its totals and says it was imported.
+  - A day **logged in the app always wins** over an imported row for the same date; the imported row is kept but not used.
+  - Imported rows are kept apart from day files, so the history can be removed or imported again without touching days logged in the app.
 
 ## 6. Non-Functional Requirements
 _Speed, privacy, offline use, platforms._
@@ -167,11 +200,12 @@ _Speed, privacy, offline use, platforms._
 ## 7. Data Model (draft)
 _Entities and key fields._
 
-- **Day** — date, start time, finish time (default 09:00–17:40), early-start / extension minutes, total available time, target Work points (default 20), day-off flag, over-capacity flag
+- **Day** — date, start time, finish time (default 09:00–17:40), early-start / extension minutes, total available time, target Work points (default 20), day-off flag, over-capacity flag, leave-out-of-range flag (FR-055d)
 - **Block** — day, start time, length (20 min), category, Work points, Rework (yes/no, Work blocks only), notes, auto-tagged flag
 - **Category** — fixed list. Work · Lost time (System Down, Change Over, Idle, Management, Wait) · Planned Downtime (break, meeting)
 - **Stop** — start, end, duration → resulting lost blocks (FR-017)
 - **Planned Downtime** — weekday, start, end, type (break / meeting); repeats weekly
+- **Imported day** — date, day minutes, planned minutes, lost minutes per category, Work points, Rework points, cycle time, target, source line (FR-056)
 
 ## 8. Out of Scope (this version)
 - Syncing with a work calendar (e.g. Outlook / Google). Planned Downtime is entered by hand (FR-035).
@@ -180,7 +214,8 @@ _Entities and key fields._
 
 ## 9. Open Questions
 **Open**
-- _None at present._
+- Q35: Should this week's forecast (FR-055b) replace the "within 5 points" rule for **On track** (FR-054)? For now it sits beside the status and changes nothing.
+- Q36: Should zero-work days (FR-045a) be baseline days? For now they are left out: one would pull the centre down and widen every range, but leaving them out hides how often they happen.
 
 **Implementation notes (engine v0.1)**
 - Lost blocks from a stop are placed on the blocks the stop overlaps most; ties go to the earlier block.
@@ -196,7 +231,7 @@ _Entities and key fields._
 - Q8: Lost-time categories defined; all reduce Availability (FR-009).
 - Q25: Change Over counts as 10 minutes of lost time (FR-015).
 - Q31: A day with time logged but 0 Work points is a 0% working day. Only a day with nothing logged is a day off (FR-045, FR-045a).
-- Q20: Performance = Efficiency against a daily target of Work points (FR-046).
+- Q20: Performance = Efficiency: work done in the time that ran; the target is what to aim for (FR-046, FR-048). Changed 2026-12-14.
 - Q21: The stop shortcut is global (FR-011a, NFR-002).
 - Q24: Days off are excluded; weekly figures are pooled from summed minutes and points (FR-051 to FR-053).
 - Q28: Early start and late finish both raise the target (FR-047).
@@ -221,7 +256,7 @@ _Entities and key fields._
 - Q27: Target is 20 by default, plus 1 per 20 minutes of extended time (FR-047).
 - Q4 / Q18: All OEE maths defined (FR-044, FR-048, FR-049, FR-050).
 - Q30: Superseded by Q31 (FR-045, FR-045a).
-- Q26: Efficiency = Work points ÷ Target (FR-048).
+- Q26: Efficiency = (Work − 0.5 × Rework) × cycle ÷ run time (FR-048). Was Work points ÷ Target until 2026-12-14.
 
 ## 10. Appendix A — Worked Test Data (Week 4)
 _Sample week supplied by Tristan. Results calculated with FR-044, FR-048, FR-049, FR-050 and FR-051. Intended as the first set of unit tests._
@@ -245,12 +280,14 @@ _Sample week supplied by Tristan. Results calculated with FR-044, FR-048, FR-049
 
 | Date | Lost min | Planned run time | Availability | Efficiency | Quality | OEE |
 |---|---|---|---|---|---|---|
-| Jan 20 | 100 | 370 | 73.0% | 70.0% | 100.0% | 51.1% |
-| Jan 21 | 120 | 410 | 70.7% | 55.0% | 95.5% | 37.1% |
-| Jan 22 | 70 | 410 | 82.9% | 75.0% | 93.3% | 58.0% |
-| Jan 23 | 20 | 430 | 95.3% | 90.0% | 100.0% | 85.8% |
-| Jan 24 | 90 | 430 | 79.1% | 80.0% | 100.0% | 63.3% |
-| **Week 4 (pooled)** | **400** | **2050** | **80.5%** | **74.0%** | **98.0%** | **58.4%** |
+| Jan 20 | 100 | 370 | 73.0% | 103.7% | 100.0% | 75.7% |
+| Jan 21 | 120 | 410 | 70.7% | 72.4% | 95.5% | 48.9% |
+| Jan 22 | 70 | 410 | 82.9% | 82.4% | 93.3% | 63.7% |
+| Jan 23 | 20 | 430 | 95.3% | 87.8% | 100.0% | 83.7% |
+| Jan 24 | 90 | 430 | 79.1% | 94.1% | 100.0% | 74.4% |
+| **Week 4 (pooled)** | **400** | **2050** | **80.5%** | **87.9%** | **98.0%** | **69.3%** |
+
+Efficiency is work minutes (points less half the Rework, × 20) over run time, planned run time less lost minutes (FR-048). Jan 20 has 280 work minutes in 270 run minutes, so it is over capacity. Until 2026-12-14 Efficiency was points ÷ target, and the week scored 74.0% Efficiency and 58.4% OEE.
 
 _Weekly totals: 2,600 day min, 550 planned, 400 lost, 74 points against a target of 100, 3 rework._
 
@@ -284,3 +321,7 @@ _Weekly totals: 2,600 day min, 550 planned, 400 lost, 74 points against a target
 - 2026-12-04 — "Day off" replaces "holiday" for a day with nothing logged, whatever the reason (FR-045, FR-051 to FR-053; GLOSSARY.md). The rule itself is unchanged
 - 2026-12-04 — "Lost time" and "stop" replace "downtime" for unplanned time lost; "downtime" is kept only in Planned Downtime (FR-011 to FR-016, FR-023, FR-026, FR-027, FR-036, FR-044; GLOSSARY.md). Availability's "Downtime minutes" is now "Lost minutes". Nothing is scored differently
 - 2026-12-09 — Blocks are one cycle time long, not a fixed 20 minutes (FR-002, FR-003); Extend adds one cycle time and says how long (FR-006). FR-013, FR-016, FR-017, FR-033, FR-038 and FR-047 say "block" where they said 20 minutes. Nothing is scored differently
+- 2026-12-14 — Operating ranges for the daily and weekly figures, this week's and today's forecasts, and a mark to leave a day out of the range, and phases to compare consistency before and after a change of work (FR-055 to FR-055e; Q35, Q36)
+- 2026-12-14 — Import of daily totals from a spreadsheet, scored like any day but without blocks (FR-056)
+- 2026-12-14 — Efficiency is the work done in the time that ran: (Work − 0.5 × Rework) × cycle time ÷ run time, as in the owner's spreadsheet. The target is what to aim for and no longer part of Efficiency (FR-046, FR-048, FR-050, FR-043, Appendix A; Q20, Q26)
+- 2026-12-14 — No point mark on a Work block: worked, but no Work point earned, so Efficiency drops (FR-010a)

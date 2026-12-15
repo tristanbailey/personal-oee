@@ -30,6 +30,10 @@ struct BlockEdit {
     force: Option<BlockType>,
     category: Option<LostCategory>,
     rework: bool,
+    /// FR-010a: a Work block worked but without its point. Left out of files
+    /// when false, so days saved before it existed read the same.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    no_point: bool,
     note: Option<String>,
 }
 
@@ -50,6 +54,8 @@ pub enum BulkChange {
     Category(LostCategory),
     /// Mark or unmark Work blocks only.
     Rework(bool),
+    /// Mark or unmark Work blocks as No point only (FR-010a).
+    NoPoint(bool),
 }
 
 /// How many of the chosen blocks took a bulk change, and how many couldn't.
@@ -61,8 +67,9 @@ pub struct BulkOutcome {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BlockKind {
-    /// FR-008, FR-019: Work, optionally marked as Rework.
-    Work { rework: bool },
+    /// FR-008, FR-019, FR-010a: Work, optionally marked as Rework, or as
+    /// No point (worked, but its point wasn't earned). Never both.
+    Work { rework: bool, no_point: bool },
     /// FR-012: lost time. `None` until categorised.
     Lost { category: Option<LostCategory> },
     /// FR-033: auto-tagged Planned Downtime.
@@ -350,6 +357,7 @@ impl DayRecord {
                 let kind = match (edit.and_then(|x| x.force), kinds[i]) {
                     (Some(BlockType::Work), _) => BlockKind::Work {
                         rework: edit.is_some_and(|x| x.rework),
+                        no_point: edit.is_some_and(|x| x.no_point),
                     },
                     (Some(BlockType::Lost), _) => BlockKind::Lost {
                         category: edit.and_then(|x| x.category),
@@ -357,6 +365,7 @@ impl DayRecord {
                     (Some(BlockType::Planned(k)), _) => BlockKind::Planned(k),
                     (None, None) => BlockKind::Work {
                         rework: edit.is_some_and(|x| x.rework),
+                        no_point: edit.is_some_and(|x| x.no_point),
                     },
                     (None, Some(BlockKind::Lost { .. })) => BlockKind::Lost {
                         category: edit.and_then(|x| x.category),
@@ -414,11 +423,33 @@ impl DayRecord {
         }
     }
 
-    /// Mark or unmark a Work block as Rework (FR-019).
+    /// Mark or unmark a Work block as Rework (FR-019). Marking it clears
+    /// No point, since Rework is a mark on a point that was earned.
     pub fn set_rework(&mut self, block_start: u32, rework: bool) -> Result<(), EditError> {
         match self.block_at(block_start)?.kind {
             BlockKind::Work { .. } => {
-                self.edits.entry(block_start).or_default().rework = rework;
+                let edit = self.edits.entry(block_start).or_default();
+                edit.rework = rework;
+                if rework {
+                    edit.no_point = false;
+                }
+                Ok(())
+            }
+            _ => Err(EditError::NotWork),
+        }
+    }
+
+    /// Mark or unmark a Work block as No point (FR-010a): worked, but its
+    /// cycle's work wasn't finished, so it earns no Work point while its
+    /// minutes still count as run time. Marking it clears Rework.
+    pub fn set_no_point(&mut self, block_start: u32, no_point: bool) -> Result<(), EditError> {
+        match self.block_at(block_start)?.kind {
+            BlockKind::Work { .. } => {
+                let edit = self.edits.entry(block_start).or_default();
+                edit.no_point = no_point;
+                if no_point {
+                    edit.rework = false;
+                }
                 Ok(())
             }
             _ => Err(EditError::NotWork),
@@ -443,6 +474,7 @@ impl DayRecord {
                 BulkChange::Type(t) => self.set_type(s, Some(t)),
                 BulkChange::Category(c) => self.categorise(s, c),
                 BulkChange::Rework(r) => self.set_rework(s, r),
+                BulkChange::NoPoint(on) => self.set_no_point(s, on),
             };
             match done {
                 Ok(()) => outcome.applied += 1,
@@ -475,9 +507,17 @@ impl DayRecord {
     }
 
     /// Totals for a day still in progress (FR-044, FR-048): day minutes, planned
-    /// minutes and blocks are clipped to `until`. The target stays the full
-    /// day's target, so Efficiency reads as progress towards it.
+    /// minutes and blocks are clipped to the end of the last block finished by
+    /// `until`. Time in the block still running isn't counted yet, so the live
+    /// figures move once per block and Efficiency doesn't dip while that block
+    /// has no work to show. The target stays the full day's target.
     pub fn inputs_until(&self, settings: &Settings, until: u32) -> DayInputs {
+        let until = if until < self.end {
+            let done = until.saturating_sub(self.start) / self.cycle_minutes;
+            self.start + done * self.cycle_minutes
+        } else {
+            until
+        };
         let mut settings = *self.scored_with.as_ref().unwrap_or(settings);
         // The day's own cycle time decides its target, whatever the setting is now.
         settings.cycle_minutes = self.cycle_minutes;
@@ -486,7 +526,9 @@ impl DayRecord {
         let mut rework_points = 0;
         for b in self.blocks_until(until) {
             match b.kind {
-                BlockKind::Work { rework } => {
+                // FR-010a: a No point block is run time without a point.
+                BlockKind::Work { no_point: true, .. } => {}
+                BlockKind::Work { rework, .. } => {
                     work_points += 1;
                     rework_points += u32::from(rework);
                 }
@@ -504,6 +546,8 @@ impl DayRecord {
             work_points,
             rework_points,
             target_points: settings.target_points(self.start, self.end),
+            work_minutes: work_points * self.cycle_minutes,
+            rework_minutes: rework_points * self.cycle_minutes,
         }
     }
 }

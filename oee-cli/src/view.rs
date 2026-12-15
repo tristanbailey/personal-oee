@@ -83,8 +83,9 @@ pub fn result_json(r: &DayResult) -> Value {
 }
 
 pub fn block_json(b: &Block) -> Value {
+    let no_point = matches!(b.kind, BlockKind::Work { no_point: true, .. });
     let (kind, rework, category, planned) = match b.kind {
-        BlockKind::Work { rework } => ("work", rework, None, None),
+        BlockKind::Work { rework, .. } => ("work", rework, None, None),
         BlockKind::Lost { category } => ("lost", false, category, None),
         BlockKind::Planned(k) => ("planned", false, None, Some(k)),
     };
@@ -93,6 +94,7 @@ pub fn block_json(b: &Block) -> Value {
         "end": hhmm(b.end),
         "kind": kind,
         "rework": rework,
+        "no_point": no_point,
         "category": category.map(category_name),
         "planned_kind": planned.map(planned_name),
         "uncategorised": kind == "lost" && category.is_none(),

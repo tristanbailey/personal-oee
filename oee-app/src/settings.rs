@@ -4,7 +4,7 @@
 use eframe::egui;
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 
-pub use oee_store::settings::{AppSettings, SettingsForm, Shortcut, BAD_KEY};
+pub use oee_store::settings::{AppSettings, SettingsForm, Shortcut, ThemeChoice, BAD_KEY};
 
 /// `Shortcut` is defined in `oee-store`, which has no hotkey library, so the
 /// conversion is added here.
@@ -89,6 +89,13 @@ pub fn show(ui: &mut egui::Ui, form: &mut SettingsForm) -> bool {
                 ui.checkbox(&mut form.shift, "Shift");
                 ui.checkbox(&mut form.cmd, "Cmd");
                 ui.add(egui::TextEdit::singleline(&mut form.key).desired_width(30.0).char_limit(1));
+            });
+            ui.end_row();
+            ui.label("Theme");
+            ui.horizontal(|ui| {
+                for choice in ThemeChoice::ALL {
+                    ui.radio_value(&mut form.theme, choice, choice.label());
+                }
             });
             ui.end_row();
         });

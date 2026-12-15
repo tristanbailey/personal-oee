@@ -3,6 +3,7 @@
 use chrono::NaiveDate;
 use eframe::egui;
 use oee_core::{day_result, DayRecord, Mode, Settings};
+use oee_store::imported::ImportedDay;
 
 use crate::bulk::{self, Selection};
 use crate::editor::{self, Editor};
@@ -18,6 +19,15 @@ pub fn title(date: NaiveDate) -> String {
 
 pub fn missing_text(date: NaiveDate) -> String {
     format!("Nothing logged on {}. It counts as a day off.", title(date))
+}
+
+/// FR-056: what an imported day shows in place of its blocks.
+pub fn imported_text(day: &ImportedDay) -> String {
+    let target = if day.target_worked_out { "Target worked out from the day's length. " } else { "" };
+    format!(
+        "Imported from {}. It has totals only, no blocks, so it can't be edited here. {target}{}-minute blocks.",
+        day.source, day.cycle_minutes
+    )
 }
 
 /// Uncategorised blocks left on a finished day, with Finish day (FR-026, FR-027).
@@ -36,6 +46,8 @@ pub struct PastDay {
     pub date: NaiveDate,
     /// `None` when nothing was logged that day.
     pub record: Option<DayRecord>,
+    /// FR-056: the day's imported totals, when it has no record.
+    pub imported: Option<ImportedDay>,
     /// The JSON last written, so edits are saved only when something changed.
     pub last_saved: String,
     pub editor: Option<Editor>,
@@ -52,6 +64,7 @@ impl PastDay {
         Self {
             date,
             record,
+            imported: None,
             last_saved,
             editor: None,
             selection: Selection::default(),
@@ -73,15 +86,34 @@ pub fn show(ctx: &egui::Context, ui: &mut egui::Ui, day: &mut PastDay, settings:
             back = true;
         }
         ui.heading(title(day.date));
-        if let Some(record) = &day.record {
-            let result = day_result(Some(&record.inputs(settings)));
-            Pill::of(&result).show(ui);
+        let inputs = match (&day.record, &day.imported) {
+            (Some(record), _) => Some(record.inputs(settings)),
+            (None, Some(i)) => Some(i.inputs()),
+            (None, None) => None,
+        };
+        if let Some(inputs) = inputs {
+            Pill::of(&day_result(Some(&inputs))).show(ui);
         }
     });
     ui.add_space(6.0);
 
     let Some(record) = day.record.as_mut() else {
-        ui.label(missing_text(day.date));
+        match &day.imported {
+            Some(imported) => {
+                let inputs = imported.inputs();
+                let result = day_result(Some(&inputs));
+                tiles::show(ui, &tiles::tiles(&inputs, &result.metrics, true));
+                for b in tiles::banners(&result, true) {
+                    ui.add_space(4.0);
+                    tiles::show_banner(ui, &b);
+                }
+                ui.add_space(6.0);
+                ui.label(imported_text(imported));
+            }
+            None => {
+                ui.label(missing_text(day.date));
+            }
+        }
         return back;
     };
 
@@ -150,6 +182,20 @@ mod tests {
 
     fn day() -> DayRecord {
         DayRecord::new(hm(9, 0), hm(17, 40), vec![])
+    }
+
+    #[test]
+    fn an_imported_day_says_where_it_came_from() {
+        let day = ImportedDay {
+            inputs: Default::default(),
+            cycle_minutes: 20,
+            target_worked_out: true,
+            source: "export-oee.csv:12".into(),
+        };
+        assert_eq!(
+            imported_text(&day),
+            "Imported from export-oee.csv:12. It has totals only, no blocks, so it can't be edited here. Target worked out from the day's length. 20-minute blocks."
+        );
     }
 
     #[test]

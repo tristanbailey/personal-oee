@@ -316,3 +316,109 @@
     block, which could quietly change the wrong one.
   - Docs: CLI_API.md table, catalogue args, backlog C-14. 2 CLI tests.
     All workspace tests pass (498).
+
+2026-12-12  Tower theme and a Theme picker in Settings (1.1.29)
+  - Asked for: the theme as an option on the Settings tab.
+  - Settings now has a Theme row: System / Light / Dark / Tower (radio buttons).
+    Saved as "theme" in settings.json (`ThemeChoice` in oee-store, lowercase
+    names, `#[serde(default)]` so older files load as System). Applied at start
+    and straight after Save, like the other settings.
+  - PERSONAL_OEE_THEME still wins when it names a theme, so a theme can be
+    forced for testing; an unknown value falls back to the saved choice.
+    Thinking: keeps the existing env-var workflow and the bundle tests working
+    without making the env var the only way in.
+  - Builds on the uncommitted Tower trial theme (theme.rs, grid.rs, tiles.rs);
+    Tower can now be switched on and off at runtime instead of only at launch.
+  - examples/week/settings.json regenerated with the seed command (new field).
+    All workspace tests pass (500). Committed and tagged v1.1.29.
+
+2026-12-14  FR-055 and D-67 drafted: operating ranges and forecasts (docs only)
+  - Asked for: ranges or forecasts for each metric, from the data already saved.
+  - Checked on a copy of the real data first: 30 worked days, 7 full weeks.
+    Daily XmR limits are wide (OEE about 3% to over 100%), so one day says
+    little; only 2 Dec (7 points) and 29 Oct (Quality) fell outside. Quality is
+    100% on most days, so its range is near useless. 7 weeks is thin for a band.
+  - Thinking: XmR (centre ± 2.66 × average moving range) fits OEE practice,
+    needs no tuning, and copes with small samples; minimum 10 days, 6 weeks.
+    The forecast picks baseline days at random and pools them (bootstrap), so
+    the pooling rule (FR-051) holds without a second set of maths. Fixed seed
+    keeps tests and the CLI repeatable. Baseline only at the latest cycle time,
+    since points don't compare across cycle times.
+  - PRD: FR-055 to FR-055d, a day field, Q35 (forecast vs the On track rule)
+    and Q36 (zero-work days in the baseline), changelog. Backlog: D-67.
+    No code, so no version bump. Not committed.
+  - Follow-up the same day: the owner is between jobs and wants to see the gain
+    in consistency once working again. Added FR-055e (phases) and D-68.
+    Thinking: a rolling 20-day baseline would quietly forget the before
+    period, so phases keep each period's range separate, and consistency is
+    shown as the average moving range (day-to-day spread), which narrows
+    directly as days get more regular. Before figure on record: OEE moves
+    about 23 points a day, Work points about 3.2.
+  - Then FR-056 and D-69: import about two years of daily totals from the
+    owner's Excel sheet. Thinking: the sheet has totals, not blocks, so the
+    rows are kept in imported.json and scored as DayInputs, never turned into
+    made-up blocks. The format is the D-60 totals layout with a full date
+    (the export's "Aug 18" has no year) and an optional Target column, since
+    the app's target rule needs start and finish times the sheet doesn't have.
+    All or nothing by default, so a half-imported history can't skew ranges.
+
+2026-12-14  D-70: Efficiency is the work done in the time that ran (1.1.30)
+  - Asked for: Efficiency should measure the work done; the target is only
+    what to aim for. Owner's spreadsheet formula, Rework halved in Efficiency
+    as well as Quality (owner chose to keep the double count).
+  - DayInputs gained work_minutes / rework_minutes (blocks × the day's cycle)
+    so pooled weeks and teams weigh mixed cycle times by minutes. Thinking:
+    summing points × one cycle would be wrong across a cycle-time change.
+  - Live figures now stop at the last finished block. Thinking: with run time
+    in the denominator, the running block added minutes with no work yet, and
+    the tile would dip and recover every 20 minutes.
+  - Consequence, told to the owner: a point is a block worked, so app-logged
+    days sit near 100% Efficiency (97% average on the real 30 days, was 77.5%),
+    and weekly OEE tracks Availability. Over capacity can only come from
+    imported totals now; tests that built it from blocks now check it doesn't.
+  - Docs: PRD FR-046, FR-048, FR-050, FR-043, Appendix A, Q20, Q26, changelog;
+    GLOSSARY; examples/README (82.6%); D-69 note (sheet columns now a check).
+  - Also: export-oee.csv (the owner's real sheet) added to .gitignore.
+    501 tests pass. Not committed.
+
+2026-12-14  D-71: "No point" mark on a Work block (1.1.31)
+  - Asked for mid-way through D-69 (paused before any code), after D-70 left
+    app-logged days near 100% Efficiency because every Work block earned a point.
+  - Modelled as a field on BlockKind::Work next to rework, saved only when
+    true. Thinking: the mark belongs to the block's kind, and leaving it out
+    of files when false keeps old files and older app versions unchanged.
+  - No point and Rework clear each other: Rework is a mark on an earned point,
+    and Quality (points - rework/2)/points would go wrong with a Rework block
+    that has no point.
+  - Blocks CSV: new column at the end, so scripts reading by position still work.
+  - App UI not checked by eye. 509 tests pass. Next: back to D-69.
+
+2026-12-15  D-69: import daily totals from the owner's spreadsheet (1.1.32)
+  - Committed D-71 first (1.1.31) on "continue the work".
+  - Step 1: oee-store::imported (CSV reader, row checks, worked-out target,
+    apply), imported.json, `data import totals|remove`, `check` reads it.
+  - Step 2: a `Scored` trait over DayRecord / ImportedDay / SavedDay, and the
+    weekly builders and build_days made generic over it. Thinking: imported
+    days have totals but no blocks, and every report already went through
+    day_inputs(record); a trait kept the existing callers and ~40 tests as
+    they were, instead of changing every (date, Option<DayRecord>) in the app.
+  - Day files always win; an unreadable imported.json counts as none (like an
+    unreadable day file) so the app never stops, and `check` reports it.
+  - Real sheet: 441 days in, 0 refused. 386 of 440 days score exactly as the
+    sheet's own columns. The other 54 all have Rework from 8 Oct 2024 on,
+    where the sheet's formula takes ~0.028 per Rework point, not 0.5. Kept
+    the app's 0.5 (the owner's stated rule) and raised it with the owner.
+  - The scratchpad copy had been cleared overnight; recopied, real folder untouched.
+    Also seen: 4 real day files fail `check` (bad_day_length, days ended
+    mid-block); there before this work. 527 tests pass.
+
+2026-12-15  D-72: "This week" button on the Week and Team tabs (1.1.33)
+  - One shared row, week_screen::week_row, now draws ‹ week › for both tabs
+    (the Team tab had its own copy). "This week" shows only when another week
+    is on screen, so it never sits there doing nothing.
+  - Thinking: the button logic is two pure functions (offers_this_week,
+    nav_target) so it is tested without egui, as CLAUDE.md asks for logic
+    pulled out of update(). Home key added too (the backlog's nice-to-have),
+    gated like the D key: not while typing, not with modifiers, not with a
+    past day open.
+  - Not checked by eye in the running app. 529 tests pass.

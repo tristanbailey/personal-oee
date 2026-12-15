@@ -90,6 +90,21 @@ pub fn run(store: &Store, fallback: &Settings) -> Report {
             problem(&mut report, &file, "planned_over_day", "planned time is longer than the day".into());
         }
     }
+    // FR-056: imported totals obey the same rules as on import.
+    if store.root().join("imported.json").exists() {
+        report.files_checked += 1;
+        match store.load_imported() {
+            Ok(file) => {
+                for (date, day) in &file.days {
+                    report.days_checked += 1;
+                    for message in day.problems() {
+                        problem(&mut report, "imported.json", "bad_imported_day", format!("{date}: {message}"));
+                    }
+                }
+            }
+            Err(e) => problem(&mut report, "imported.json", "unreadable", e.to_string()),
+        }
+    }
     report
 }
 
@@ -118,6 +133,35 @@ mod tests {
         let r = run(&store, &Settings::default());
         assert_eq!(r.problems.len(), 1);
         assert_eq!((r.problems[0].file.as_str(), r.problems[0].code), ("days/2026-11-02.json", "unreadable"));
+        let _ = std::fs::remove_dir_all(store.root());
+    }
+
+    #[test]
+    fn imported_days_are_checked_and_a_bad_one_is_named() {
+        use crate::imported::{ImportedDay, ImportedFile};
+        use crate::team::SavedInputs;
+        let store = sandbox("imported");
+        let good = ImportedDay {
+            inputs: SavedInputs { day_minutes: 510, planned_minutes: 80, work_points: 12, target_points: 20, ..Default::default() },
+            cycle_minutes: 20,
+            target_worked_out: true,
+            source: "x.csv:2".into(),
+        };
+        let mut bad = good.clone();
+        bad.inputs.rework_points = 13;
+        let mut file = ImportedFile::default();
+        file.days.insert(NaiveDate::from_ymd_opt(2025, 1, 6).unwrap(), good);
+        store.save_imported(&file).unwrap();
+        let r = run(&store, &Settings::default());
+        assert_eq!((r.files_checked, r.days_checked, r.problems.len()), (1, 1, 0));
+        file.days.insert(NaiveDate::from_ymd_opt(2025, 1, 7).unwrap(), bad);
+        store.save_imported(&file).unwrap();
+        let r = run(&store, &Settings::default());
+        assert_eq!(r.problems.len(), 1);
+        assert_eq!((r.problems[0].file.as_str(), r.problems[0].code), ("imported.json", "bad_imported_day"));
+        assert!(r.problems[0].message.starts_with("2025-01-07: Rework points 13"), "{}", r.problems[0].message);
+        std::fs::write(store.root().join("imported.json"), "{ nope").unwrap();
+        assert_eq!(run(&store, &Settings::default()).problems[0].code, "unreadable");
         let _ = std::fs::remove_dir_all(store.root());
     }
 }

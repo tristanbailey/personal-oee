@@ -104,7 +104,7 @@ struct App {
     settings_form: settings::SettingsForm,
     /// When the last frame ran, to notice the Mac waking from sleep.
     last_frame: chrono::DateTime<Local>,
-    all_days_cache: Option<(std::time::Instant, Vec<(NaiveDate, oee_core::DayRecord)>)>,
+    all_days_cache: Option<(std::time::Instant, Vec<(NaiveDate, oee_store::weekly::SavedDay)>)>,
     /// T-04: publishes each saved day's totals to its team, on its own
     /// thread so a slow team folder never holds up the window (T-18).
     publishing: publish_worker::PublishWorker,
@@ -128,7 +128,7 @@ struct App {
 struct WeekCache {
     monday: NaiveDate,
     loaded_at: std::time::Instant,
-    days: Vec<(NaiveDate, Option<oee_core::DayRecord>)>,
+    days: Vec<(NaiveDate, Option<oee_store::weekly::SavedDay>)>,
 }
 
 impl App {
@@ -307,7 +307,8 @@ impl App {
     }
 
     /// The saved days for the week being shown, refreshed every 2 seconds.
-    fn week_days(&mut self) -> &[(NaiveDate, Option<oee_core::DayRecord>)] {
+    /// Dates with no day file show their imported totals, if any (FR-056).
+    fn week_days(&mut self) -> &[(NaiveDate, Option<oee_store::weekly::SavedDay>)] {
         let stale = self.week_cache.as_ref().is_none_or(|c| {
             c.monday != self.week_monday || c.loaded_at.elapsed().as_secs() >= 2
         });
@@ -315,7 +316,7 @@ impl App {
             let days = self
                 .store
                 .as_ref()
-                .map(|s| s.load_week(self.week_monday))
+                .map(|s| s.load_week_saved(self.week_monday))
                 .unwrap_or_default();
             self.week_cache = Some(WeekCache {
                 monday: self.week_monday,
@@ -326,13 +327,13 @@ impl App {
         &self.week_cache.as_ref().expect("just filled").days
     }
 
-    fn all_days(&mut self) -> &[(NaiveDate, oee_core::DayRecord)] {
+    fn all_days(&mut self) -> &[(NaiveDate, oee_store::weekly::SavedDay)] {
         let stale = self
             .all_days_cache
             .as_ref()
             .is_none_or(|(at, _)| at.elapsed().as_secs() >= 5);
         if stale {
-            let days = self.store.as_ref().map(|s| s.load_all()).unwrap_or_default();
+            let days = self.store.as_ref().map(|s| s.load_all_saved()).unwrap_or_default();
             self.all_days_cache = Some((std::time::Instant::now(), days));
         }
         &self.all_days_cache.as_ref().expect("just filled").1
@@ -353,7 +354,14 @@ impl App {
             }
             None => None,
         };
-        self.past_day = Some(past_day::PastDay::new(date, record));
+        // FR-056: a date with no day file shows its imported totals, if any.
+        let imported = match (&record, self.store.as_ref()) {
+            (None, Some(s)) => s.load_imported().ok().and_then(|f| f.get(date).cloned()),
+            _ => None,
+        };
+        let mut day = past_day::PastDay::new(date, record);
+        day.imported = imported;
+        self.past_day = Some(day);
     }
 
     /// Save edits made to the past day being viewed.
@@ -655,7 +663,7 @@ impl App {
     /// the user picks. D-60: or the spreadsheet totals file.
     fn export_csv(&mut self, kind: export_screen::ExportKind, now: u32) {
         self.export_form.error = None;
-        let saved = self.store.as_ref().map(|s| s.load_all()).unwrap_or_default();
+        let saved = self.store.as_ref().map(|s| s.load_all_saved()).unwrap_or_default();
         let dates: Vec<NaiveDate> = saved.iter().map(|(d, _)| *d).collect();
         let (from, to) = match export_screen::resolve(&self.export_form, self.week_monday, &dates) {
             Ok(range) => range,
@@ -776,6 +784,20 @@ impl eframe::App for App {
             .unwrap_or_default();
         if shortcut || d_key || menu.toggle {
             self.toggle_downtime(now);
+        }
+        // D-72: Home goes back to this week on the Week and Team tabs.
+        let home = week_screen::home_key_goes(
+            ctx.input(|i| i.key_pressed(egui::Key::Home)),
+            ctx.input(|i| i.modifiers.any()),
+            ctx.wants_keyboard_input(),
+            matches!(self.tab, tabs::Tab::Week | tabs::Tab::Team) && self.past_day.is_none(),
+        );
+        if home {
+            let this_week = week_screen::week_start(self.today);
+            match self.tab {
+                tabs::Tab::Team => self.team_monday = this_week,
+                _ => self.week_monday = this_week,
+            }
         }
         let clicked = self.notifier.as_ref().is_some_and(|n| n.take_open());
         let dock = reopen::should_show(reopen::take_requested(), self.window_visible);
@@ -924,7 +946,7 @@ impl eframe::App for App {
             egui::CentralPanel::default().show(ctx, |ui| match self.tab {
                 tabs::Tab::Week => {
                     let working = week_view.as_ref().map_or(0, |v| v.working_days);
-                    go_to = week_screen::show_nav(ui, monday, working);
+                    go_to = week_screen::show_nav(ui, monday, week_screen::week_start(today), working);
                     export_now = export_screen::show(ui, &mut self.export_form);
                     if let Some(v) = &week_view {
                         egui::ScrollArea::vertical().show(ui, |ui| {
@@ -959,7 +981,9 @@ impl eframe::App for App {
                 tabs::Tab::Team => {
                     match self.team.shown() {
                         // The figures shown, with the week they are for, until the new ones arrive.
-                        Some(l) => team_go = team_screen::show(ui, &l.state, l.monday, &mut self.team_form),
+                        Some(l) => {
+                            team_go = team_screen::show(ui, &l.state, l.monday, week_screen::week_start(today), &mut self.team_form)
+                        }
                         None => {
                             ui.heading("Team");
                             ui.label("Reading the team folder…");
@@ -970,6 +994,7 @@ impl eframe::App for App {
             });
             if save_settings {
                 self.apply_settings();
+                theme::apply(ctx, self.settings.theme);
             }
             if let Some(kind) = export_now {
                 self.export_csv(kind, now);
@@ -1234,8 +1259,9 @@ fn main() -> eframe::Result<()> {
         "Personal OEE",
         options,
         Box::new(|cc| {
-            theme::apply(&cc.egui_ctx);
-            Ok(Box::new(App::new(cc.egui_ctx.clone())))
+            let app = App::new(cc.egui_ctx.clone());
+            theme::apply(&cc.egui_ctx, app.settings.theme);
+            Ok(Box::new(app))
         }),
     )
 }

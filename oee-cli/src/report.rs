@@ -9,7 +9,7 @@ use oee_core::{
     day_result, goal_status, DayInputs, DayStatus, GoalStatus, LostCategory,
 };
 use oee_store::export_range::{build_days, write_files, write_totals};
-use oee_store::weekly::{self, day_inputs, over_capacity, report as pooled, series_from, week_start};
+use oee_store::weekly::{self, day_inputs, over_capacity, report as pooled, series_from, week_start, SavedDay, Scored};
 use serde_json::{json, Value};
 
 use crate::day::{data_err, open, parse_date, Open};
@@ -107,8 +107,9 @@ pub fn run(ctx: &Context, cmd: &ReportCommand) -> Result<Reply, CliError> {
     Ok(result.into())
 }
 
-fn all_days(o: &Open) -> Vec<(NaiveDate, oee_core::DayRecord)> {
-    o.store.load_all()
+/// Every saved day, with imported days for dates that have no day file (FR-056).
+fn all_days(o: &Open) -> Vec<(NaiveDate, SavedDay)> {
+    o.store.load_all_saved()
 }
 
 fn monday_of(ctx: &Context, week_of: Option<&str>) -> Result<NaiveDate, CliError> {
@@ -124,9 +125,15 @@ fn day(ctx: &Context, o: &Open) -> Result<Value, CliError> {
         .store
         .load_day(ctx.date)
         .map_err(|e| data_err(&format!("Couldn't read the day {}", ctx.date), e))?;
-    let inputs = record
-        .as_ref()
-        .map(|r| day_inputs(r, ctx.date == ctx.now.date, ctx.now.minutes, &o.settings.core));
+    let imported = match record {
+        Some(_) => None,
+        None => o.store.load_imported().map_err(|e| data_err("Couldn't read imported.json", e))?.get(ctx.date).cloned(),
+    };
+    let inputs = match (&record, &imported) {
+        (Some(r), _) => Some(day_inputs(r, ctx.date == ctx.now.date, ctx.now.minutes, &o.settings.core)),
+        (None, Some(i)) => Some(i.inputs()),
+        (None, None) => None,
+    };
     let result = day_result(inputs.as_ref());
     let mut v = json!({
         "date": ctx.date.to_string(),
@@ -137,7 +144,7 @@ fn day(ctx: &Context, o: &Open) -> Result<Value, CliError> {
     Ok(v)
 }
 
-fn goal_json(o: &Open, oee: f64, days_counted: usize, monday: NaiveDate, today: NaiveDate, all: &[(NaiveDate, oee_core::DayRecord)], now: u32) -> Value {
+fn goal_json(o: &Open, oee: f64, days_counted: usize, monday: NaiveDate, today: NaiveDate, all: &[(NaiveDate, SavedDay)], now: u32) -> Value {
     let Some(percent) = o.settings.goal.active() else { return Value::Null };
     let status = goal_status(oee, days_counted, percent, week_start(today) == monday);
     let streak = weekly::streak(all, today, now, &o.settings.core, percent);
@@ -161,7 +168,7 @@ fn goal_name(s: GoalStatus) -> &'static str {
 fn week(ctx: &Context, o: &Open, week_of: Option<&str>) -> Result<Value, CliError> {
     let monday = monday_of(ctx, week_of)?;
     let (today, now, core) = (ctx.now.date, ctx.now.minutes, &o.settings.core);
-    let days = o.store.load_week(monday);
+    let days = o.store.load_week_saved(monday);
     let rep = pooled(&days, today, now, core);
     let rows: Vec<Value> = weekly::table_days(&days)
         .into_iter()
@@ -172,6 +179,7 @@ fn week(ctx: &Context, o: &Open, week_of: Option<&str>) -> Result<Value, CliErro
                 "date": date.to_string(),
                 "weekday": date.format("%a").to_string(),
                 "status": view::status_name(result.status),
+                "imported": record.as_ref().is_some_and(|r| r.is_imported()),
                 "points": inputs.as_ref().map(|i| format!("{}/{}", i.work_points, i.target_points)),
                 "metrics": view::metrics_json(&result.metrics),
             })
@@ -224,7 +232,7 @@ fn trends(ctx: &Context, o: &Open, weeks: u32) -> Result<Value, CliError> {
 fn goal(ctx: &Context, o: &Open, week_of: Option<&str>) -> Result<Value, CliError> {
     let monday = monday_of(ctx, week_of)?;
     let (today, now, core) = (ctx.now.date, ctx.now.minutes, &o.settings.core);
-    let rep = pooled(&o.store.load_week(monday), today, now, core);
+    let rep = pooled(&o.store.load_week_saved(monday), today, now, core);
     let all = all_days(o);
     Ok(json!({
         "week_of": monday.to_string(),
@@ -251,10 +259,11 @@ fn losses(ctx: &Context, o: &Open, from: Option<&str>, to: Option<&str>) -> Resu
         if day_result(Some(&inputs)).status == DayStatus::DayOff {
             continue;
         }
+        let cycle = record.cycle_minutes();
         for (i, c) in LostCategory::ALL.iter().enumerate() {
-            blocks[i] += inputs.losses.get(*c) / c.downtime_minutes(record.cycle_minutes);
+            blocks[i] += inputs.losses.get(*c) / c.downtime_minutes(cycle);
         }
-        rework_minutes += inputs.rework_points * record.cycle_minutes;
+        rework_minutes += inputs.rework_points * cycle;
         totals += inputs;
         days += 1;
     }

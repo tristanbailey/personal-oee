@@ -28,8 +28,22 @@ fn day_record_keeps_categories_rework_and_notes() {
             category: Some(LostCategory::Wait)
         }
     );
-    assert_eq!(b[0].kind, BlockKind::Work { rework: true });
+    assert_eq!(b[0].kind, BlockKind::Work { rework: true, no_point: false });
     assert_eq!(b[1].note.as_deref(), Some("pairing"));
+}
+
+#[test]
+fn no_point_round_trips_and_old_files_without_it_still_load() {
+    let mut r = DayRecord::new(hm(9, 0), hm(17, 40), vec![]);
+    r.set_no_point(hm(9, 0), true).unwrap();
+    r.set_rework(hm(9, 20), true).unwrap();
+    let json = serde_json::to_string(&r).unwrap();
+    assert_eq!(round_trip(&r), r);
+    // Only the marked block writes the field, so files stay as they were.
+    assert_eq!(json.matches("no_point").count(), 1, "{json}");
+    let old = json.replace(",\"no_point\":true", "");
+    let back: DayRecord = serde_json::from_str(&old).unwrap();
+    assert_eq!(back.blocks()[0].kind, BlockKind::Work { rework: false, no_point: false });
 }
 
 #[test]

@@ -194,7 +194,7 @@ mod tests {
     }
 
     #[test]
-    fn appendix_a_shared_between_three_members_reports_58_4_percent() {
+    fn appendix_a_shared_between_three_members_reports_69_3_percent() {
         let (dir, ch) = folder("appendix");
         // PRD Appendix A, Week 4, as three members' days.
         ch.publish(&summary("team-a", "ana-1", 4, 150, l(0, 20, 0, 80, 0), 14, 0)).unwrap();
@@ -203,7 +203,7 @@ mod tests {
         ch.publish(&summary("team-a", "ana-1", 6, 90, l(0, 20, 0, 0, 0), 18, 0)).unwrap();
         ch.publish(&summary("team-a", "cai-1", 7, 90, l(0, 30, 40, 20, 0), 16, 0)).unwrap();
         let r = team_report(&ch, date(4), date(10)).unwrap();
-        assert_eq!(format!("{:.1}", r.pooled.metrics.oee * 100.0), "58.4");
+        assert_eq!(format!("{:.1}", r.pooled.metrics.oee * 100.0), "69.3");
         assert_eq!((r.pooled.member_days, r.pooled.members), (5, 3));
         assert_eq!(r.members.iter().map(|m| (m.name.as_str(), m.totals.member_days, m.former)).collect::<Vec<_>>(),
             [("Ana", 2, false), ("Ben", 1, true), ("Cai, Jr", 2, false)]);
@@ -214,7 +214,7 @@ mod tests {
         assert_eq!(lines.len(), 5);
         assert!(lines[2].starts_with("Ben (former),1,"));
         assert!(lines[3].starts_with("\"Cai, Jr\",2,"));
-        assert!(lines[4].starts_with("Team A (pooled),5,2600,550,400,60,110,60,150,20,74,100,3,80.5,74.0,98.0,58.4"), "{}", lines[4]);
+        assert!(lines[4].starts_with("Team A (pooled),5,2600,550,400,60,110,60,150,20,74,100,3,80.5,87.9,98.0,69.3"), "{}", lines[4]);
         let _ = std::fs::remove_dir_all(dir);
     }
 

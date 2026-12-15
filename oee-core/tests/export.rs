@@ -9,6 +9,7 @@ fn day(date: &str, record: DayRecord) -> ExportDay {
         date: date.into(),
         record: Some(record),
         until,
+        imported: None,
     }
 }
 
@@ -17,6 +18,7 @@ fn day_off(date: &str) -> ExportDay {
         date: date.into(),
         record: None,
         until: 0,
+        imported: None,
     }
 }
 
@@ -53,8 +55,9 @@ fn a_clean_day_is_one_worked_row() {
     let c = cells(rows[1]);
     assert_eq!(&c[0..4], ["2026-10-26", "worked", "09:00", "17:40"]);
     assert_eq!(&c[4..10], ["520", "0", "0", "26", "0", "20"]);
-    // 26 work blocks against a target of 20: over capacity.
-    assert_eq!(c[14], "true");
+    // 26 work blocks in 520 run minutes: 100%, not over capacity (FR-048).
+    assert_eq!(c[11], "1.0000");
+    assert_eq!(c[14], "false");
     assert_eq!(&c[15..], ["0", "0", "0", "0", "0"]);
 }
 
@@ -120,10 +123,10 @@ fn a_day_in_progress_is_scored_only_up_to_now() {
 fn blocks_has_one_row_per_block() {
     let csv = blocks_csv(&[day("2026-10-26", clean()), day_off("2026-10-27")], &Settings::default());
     let rows = lines(&csv);
-    assert_eq!(rows[0], "date,block_start,block_end,type,category,rework,note,uncategorised");
+    assert_eq!(rows[0], "date,block_start,block_end,type,category,rework,note,uncategorised,no_point");
     assert_eq!(rows.len(), 1 + 26);
-    assert_eq!(rows[1], "2026-10-26,09:00,09:20,work,,false,,false");
-    assert_eq!(rows[26], "2026-10-26,17:20,17:40,work,,false,,false");
+    assert_eq!(rows[1], "2026-10-26,09:00,09:20,work,,false,,false,false");
+    assert_eq!(rows[26], "2026-10-26,17:20,17:40,work,,false,,false,false");
 }
 
 #[test]
@@ -137,10 +140,18 @@ fn block_types_categories_rework_and_uncategorised() {
     let csv = blocks_csv(&[day("2026-10-26", r)], &Settings::default());
     let rows = lines(&csv);
     // Uncategorised lost time shows as System Down, and is flagged.
-    assert_eq!(rows[1], "2026-10-26,09:00,09:20,lost,System Down,false,,true");
-    assert_eq!(rows[4], "2026-10-26,10:00,10:20,lost,Idle,false,,false");
-    assert_eq!(rows[7], "2026-10-26,11:00,11:20,work,,true,,false");
-    assert_eq!(rows[10], "2026-10-26,12:00,12:20,break,,false,,false");
+    assert_eq!(rows[1], "2026-10-26,09:00,09:20,lost,System Down,false,,true,false");
+    assert_eq!(rows[4], "2026-10-26,10:00,10:20,lost,Idle,false,,false,false");
+    assert_eq!(rows[7], "2026-10-26,11:00,11:20,work,,true,,false,false");
+    assert_eq!(rows[10], "2026-10-26,12:00,12:20,break,,false,,false,false");
+}
+
+#[test]
+fn a_no_point_block_is_marked_in_the_last_column() {
+    let mut r = clean();
+    r.set_no_point(hm(9, 20), true).unwrap();
+    let rows_csv = blocks_csv(&[day("2026-10-26", r)], &Settings::default());
+    assert_eq!(lines(&rows_csv)[2], "2026-10-26,09:20,09:40,work,,false,,false,true");
 }
 
 #[test]
@@ -158,9 +169,9 @@ fn notes_are_quoted_when_they_hold_commas_quotes_or_line_breaks() {
     r.set_note(hm(9, 20), Some("say \"hi\"".into())).unwrap();
     r.set_note(hm(9, 40), Some("two\nlines".into())).unwrap();
     let csv = blocks_csv(&[day("2026-10-26", r)], &Settings::default());
-    assert!(csv.contains(",false,\"a, b\",false\r\n"));
-    assert!(csv.contains(",false,\"say \"\"hi\"\"\",false\r\n"));
-    assert!(csv.contains(",false,\"two\nlines\",false\r\n"));
+    assert!(csv.contains(",false,\"a, b\",false,false\r\n"));
+    assert!(csv.contains(",false,\"say \"\"hi\"\"\",false,false\r\n"));
+    assert!(csv.contains(",false,\"two\nlines\",false,false\r\n"));
 }
 
 #[test]
@@ -171,10 +182,10 @@ fn notes_that_look_like_formulas_are_defused() {
     r.set_note(hm(9, 40), Some("@cmd".into())).unwrap();
     r.set_note(hm(10, 0), Some("+1".into())).unwrap();
     let csv = blocks_csv(&[day("2026-10-26", r)], &Settings::default());
-    assert!(csv.contains(",false,'=SUM(A1:A9),false\r\n"));
-    assert!(csv.contains(",false,'-2+3,false\r\n"));
-    assert!(csv.contains(",false,'@cmd,false\r\n"));
-    assert!(csv.contains(",false,'+1,false\r\n"));
+    assert!(csv.contains(",false,'=SUM(A1:A9),false,false\r\n"));
+    assert!(csv.contains(",false,'-2+3,false,false\r\n"));
+    assert!(csv.contains(",false,'@cmd,false,false\r\n"));
+    assert!(csv.contains(",false,'+1,false,false\r\n"));
 }
 
 // D-60: spreadsheet totals.
@@ -278,4 +289,29 @@ fn date_labels_and_iso_weeks_match_chrono_for_every_day_of_a_decade() {
     }
     assert_eq!(date_label("2026-02-30"), None);
     assert_eq!(date_label("not a date"), None);
+}
+
+#[test]
+fn an_imported_day_exports_its_totals_without_blocks() {
+    // FR-056: no record, so no start, finish or blocks; scored from its totals.
+    let inputs = DayInputs {
+        day_minutes: 510,
+        planned_minutes: 140,
+        losses: LossMinutes::new(0, 20, 0, 0, 30),
+        work_points: 13,
+        target_points: 20,
+        ..Default::default()
+    }
+    .with_cycle(20);
+    let d = ExportDay {
+        date: "2024-09-02".into(),
+        record: None,
+        until: 0,
+        imported: Some(export::ImportedTotals { inputs, cycle_minutes: 20 }),
+    };
+    let s = Settings::default();
+    let row = lines(&days_csv(std::slice::from_ref(&d), &s))[1].to_string();
+    assert!(row.starts_with("2024-09-02,worked,,,510,140,50,13,0,20,0.8649,0.8125,1.0000,0.7027"), "{row}");
+    assert_eq!(lines(&blocks_csv(std::slice::from_ref(&d), &s)).len(), 1);
+    assert_eq!(lines(&totals_csv(&[d], &s))[1], "Sep 2,36,50,510,140,0,20,0,0,30,13,0,20");
 }

@@ -14,7 +14,7 @@ pub const SCENARIOS: &[(&str, &str)] = &[
     ("week4", "PRD Appendix A, Week 4, rebuilt from whole blocks (not the exact 58.4%; see docs)"),
     ("day-off-week", "Wednesday has no record (a day off); the other weekdays are normal days. `holiday-week` is its old name and still works"),
     ("zero-work-day", "Monday has time logged but no Work (a 0% day); Tuesday is normal"),
-    ("over-capacity", "Monday is a 12-hour day of all Work (120% Efficiency); Tuesday is normal"),
+    ("over-capacity", "Monday is a 12-hour day of all Work: 36 points against a target of 30, 100% Efficiency and not flagged since 1.1.30 (FR-048); Tuesday is normal"),
     ("uncategorised-day", "Monday is unfinished with three lost blocks waiting for a category"),
     ("example-week", "A realistic week: lunch and a meeting from the calendar, lost time with notes, Rework, a day off, a long day and a short one"),
     ("streak-3", "Three weeks in a row over the default 85% goal, the last being the chosen week"),
