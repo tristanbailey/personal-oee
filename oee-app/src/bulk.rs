@@ -118,6 +118,9 @@ pub fn show(ui: &mut egui::Ui, sel: &Selection, record: &DayRecord) -> Option<Ac
             ui.label("Rework");
             change(ui, "Mark", BulkChange::Rework(true));
             change(ui, "Clear", BulkChange::Rework(false));
+            ui.label("No point");
+            change(ui, "Mark", BulkChange::NoPoint(true));
+            change(ui, "Clear", BulkChange::NoPoint(false));
         }
     });
     if lost {

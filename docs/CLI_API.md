@@ -146,9 +146,10 @@ Each row says what the UI does today and which core call backs it, so the CLI ca
 | `office-oee block set-type --block T --type work\|lost\|break\|meeting` | Change type. `--block now` picks the block running at the current time (C-14); this works for `reset-type` and `note` too. Refused with `no_current_block` (4) when no block of the day is running now. | `set_type` (D-50) |
 | `office-oee block reset-type --block T` | Go back to what the events and calendar say. | `set_type(None)` |
 | `office-oee block categorise --blocks T,.. --category system-down\|change-over\|idle\|management\|wait` | Categorise lost blocks. | `categorise` / `apply_bulk` |
-| `office-oee block rework --blocks T,.. [--off]` | Mark or unmark Rework. | `set_rework` / `apply_bulk` |
+| `office-oee block rework --blocks T,.. [--off]` | Mark or unmark Rework. Marking clears No point. | `set_rework` / `apply_bulk` |
+| `office-oee block no-point --blocks T,.. [--off]` | Mark or unmark No point: worked, but the point wasn't earned (FR-010a). Marking clears Rework. Lost or planned blocks are refused with `not_work` (exit 4), and then nothing changes. `block list` shows `no_point` on each block, and the blocks CSV has a `no_point` column at the end. | `set_no_point` / `apply_bulk` (D-71) |
 | `office-oee block note --block T [--note "…"]` | Set a note; omit `--note` to clear. | `set_note` |
-| `office-oee block bulk --blocks T,.. (--type … \| --category … \| --rework on\|off)` | One change to many. Returns `{applied, skipped}` and each skipped block with a reason. | `apply_bulk` (D-54) |
+| `office-oee block bulk --blocks T,.. (--type … \| --category … \| --rework on\|off \| --no-point on\|off)` | One change to many. Returns `{applied, skipped}` and each skipped block with a reason. | `apply_bulk` (D-54) |
 | `office-oee block uncategorised [--date]` | Lost blocks still waiting for a category. | `uncategorised` |
 
 Category and type names are the kebab-case form of the PRD labels. `office-oee commands` lists the allowed values.

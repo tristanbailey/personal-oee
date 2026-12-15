@@ -10,8 +10,8 @@ pub const NOTE_LIMIT: usize = 300;
 pub enum Kind {
     /// FR-012: pick one of the five categories.
     Lost { category: Option<LostCategory> },
-    /// FR-019: Work, optionally Rework.
-    Work { rework: bool },
+    /// FR-019, FR-010a: Work, optionally Rework or No point (never both).
+    Work { rework: bool, no_point: bool },
     /// Planned downtime, a Break or a Meeting. `name` is the calendar window's.
     Planned { kind: PlannedKind, name: String },
     /// A stop that hasn't ended yet. It can be categorised once it has.
@@ -74,7 +74,7 @@ impl Editor {
         } else {
             match block.kind {
                 BlockKind::Lost { category } => Kind::Lost { category },
-                BlockKind::Work { rework } => Kind::Work { rework },
+                BlockKind::Work { rework, no_point } => Kind::Work { rework, no_point },
                 BlockKind::Planned(k) => Kind::Planned {
                     kind: k,
                     name: planned_name(live, block.start, k),
@@ -133,9 +133,14 @@ impl Editor {
             Kind::Lost { category } => copy
                 .set_type(s, Some(BlockType::Lost))
                 .and_then(|()| category.map_or(Ok(()), |c| copy.categorise(s, c))),
-            Kind::Work { rework } => copy
-                .set_type(s, Some(BlockType::Work))
-                .and_then(|()| copy.set_rework(s, *rework)),
+            // Clear one mark before setting the other, so both can't stick.
+            Kind::Work { rework, no_point } => copy.set_type(s, Some(BlockType::Work)).and_then(|()| {
+                if *no_point {
+                    copy.set_rework(s, false).and_then(|()| copy.set_no_point(s, true))
+                } else {
+                    copy.set_no_point(s, false).and_then(|()| copy.set_rework(s, *rework))
+                }
+            }),
             Kind::Planned { kind, .. } => copy.set_type(s, Some(BlockType::Planned(*kind))),
             Kind::Running => Ok(()),
         }
@@ -178,7 +183,7 @@ pub fn show(ctx: &egui::Context, ed: &mut Editor) -> Outcome {
                     let is = |k: &Kind| std::mem::discriminant(k) == std::mem::discriminant(&ed.kind);
                     let mut pick = None;
                     for (label, kind) in [
-                        ("Work", Kind::Work { rework: false }),
+                        ("Work", Kind::Work { rework: false, no_point: false }),
                         ("Lost time", Kind::Lost { category: None }),
                         (
                             "Planned",
@@ -219,13 +224,22 @@ pub fn show(ctx: &egui::Context, ed: &mut Editor) -> Outcome {
                         }
                     }
                 }
-                Kind::Work { rework } => {
-                    ui.checkbox(rework, "Mark as Rework (errors or corrections)");
+                Kind::Work { rework, no_point } => {
+                    if ui.checkbox(rework, "Mark as Rework (errors or corrections)").changed() && *rework {
+                        *no_point = false;
+                    }
                     ui.label(
                         RichText::new(
-                            "Rework still scores 1 Work point. It counts as half a loss in Quality.",
+                            "Rework still scores 1 Work point. It counts as half a loss in Efficiency and in Quality.",
                         )
                         .small(),
+                    );
+                    if ui.checkbox(no_point, "No point (worked, but the cycle's work wasn't finished)").changed() && *no_point {
+                        *rework = false;
+                    }
+                    ui.label(
+                        RichText::new("Scores no Work point. Its time still counts as run time, so Efficiency drops.")
+                            .small(),
                     );
                 }
                 Kind::Planned { kind, name } => {
@@ -327,12 +341,26 @@ mod tests {
         r.set_note(hm(9, 0), Some("old".into())).unwrap();
         let mut ed = open(&r, hm(9, 0), hm(15, 0)).unwrap();
         assert_eq!(ed.note, "old");
-        ed.kind = Kind::Work { rework: true };
+        ed.kind = Kind::Work { rework: true, no_point: false };
         ed.note = "   ".into();
         ed.save(&mut r).unwrap();
         let b = &r.blocks()[0];
-        assert_eq!(b.kind, BlockKind::Work { rework: true });
+        assert_eq!(b.kind, BlockKind::Work { rework: true, no_point: false });
         assert_eq!(b.note, None);
+    }
+
+    #[test]
+    fn saving_no_point_clears_rework_and_takes_the_point() {
+        let mut r = day();
+        r.set_rework(hm(9, 0), true).unwrap();
+        let mut ed = open(&r, hm(9, 0), hm(15, 0)).unwrap();
+        assert_eq!(ed.kind, Kind::Work { rework: true, no_point: false });
+        ed.kind = Kind::Work { rework: false, no_point: true };
+        ed.save(&mut r).unwrap();
+        let b = r.blocks().into_iter().find(|b| b.start == hm(9, 0)).unwrap();
+        assert_eq!(b.kind, BlockKind::Work { rework: false, no_point: true });
+        let reopened = open(&r, hm(9, 0), hm(15, 0)).unwrap();
+        assert_eq!(reopened.kind, Kind::Work { rework: false, no_point: true });
     }
 
     #[test]
@@ -348,13 +376,13 @@ mod tests {
         ed.kind = Kind::Lost { category: Some(LostCategory::Idle) };
         ed.save(&mut r).unwrap();
         let mut ed = open(&r, hm(10, 0), now).unwrap();
-        ed.switch_to(Kind::Work { rework: false });
-        assert_eq!(ed.kind, Kind::Work { rework: false });
+        ed.switch_to(Kind::Work { rework: false, no_point: false });
+        assert_eq!(ed.kind, Kind::Work { rework: false, no_point: false });
         ed.switch_to(Kind::Lost { category: None });
         assert_eq!(ed.kind, Kind::Lost { category: Some(LostCategory::Idle) });
-        ed.switch_to(Kind::Work { rework: false });
+        ed.switch_to(Kind::Work { rework: false, no_point: false });
         ed.save(&mut r).unwrap();
-        assert_eq!(kind(&r, hm(10, 0)), BlockKind::Work { rework: false });
+        assert_eq!(kind(&r, hm(10, 0)), BlockKind::Work { rework: false, no_point: false });
 
         // Work to Lost.
         let mut ed = open(&r, hm(11, 0), now).unwrap();
@@ -365,11 +393,11 @@ mod tests {
 
         // Planned to Work, then back to Planned.
         let mut ed = open(&r, hm(12, 0), now).unwrap();
-        ed.switch_to(Kind::Work { rework: false });
+        ed.switch_to(Kind::Work { rework: false, no_point: false });
         ed.save(&mut r).unwrap();
-        assert_eq!(kind(&r, hm(12, 0)), BlockKind::Work { rework: false });
+        assert_eq!(kind(&r, hm(12, 0)), BlockKind::Work { rework: false, no_point: false });
         let mut ed = open(&r, hm(12, 0), now).unwrap();
-        assert_eq!(ed.original, Kind::Work { rework: false });
+        assert_eq!(ed.original, Kind::Work { rework: false, no_point: false });
         ed.switch_to(Kind::Planned { kind: PlannedKind::Break, name: "Lunch".into() });
         assert_eq!(ed.kind, Kind::Planned { kind: PlannedKind::Break, name: "Lunch".into() });
     }
@@ -411,6 +439,6 @@ mod tests {
         }
         // An earlier Work block still edits normally.
         let ed = Editor::open(&t.record, &live, hm(9, 0), now, t.mode()).unwrap();
-        assert_eq!(ed.kind, Kind::Work { rework: false });
+        assert_eq!(ed.kind, Kind::Work { rework: false, no_point: false });
     }
 }

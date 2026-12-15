@@ -380,3 +380,15 @@
     GLOSSARY; examples/README (82.6%); D-69 note (sheet columns now a check).
   - Also: export-oee.csv (the owner's real sheet) added to .gitignore.
     501 tests pass. Not committed.
+
+2026-12-14  D-71: "No point" mark on a Work block (1.1.31)
+  - Asked for mid-way through D-69 (paused before any code), after D-70 left
+    app-logged days near 100% Efficiency because every Work block earned a point.
+  - Modelled as a field on BlockKind::Work next to rework, saved only when
+    true. Thinking: the mark belongs to the block's kind, and leaving it out
+    of files when false keeps old files and older app versions unchanged.
+  - No point and Rework clear each other: Rework is a mark on an earned point,
+    and Quality (points - rework/2)/points would go wrong with a Rework block
+    that has no point.
+  - Blocks CSV: new column at the end, so scripts reading by position still work.
+  - App UI not checked by eye. 509 tests pass. Next: back to D-69.

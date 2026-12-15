@@ -25,7 +25,7 @@ fn clean_day_is_26_work_blocks() {
     assert_eq!(blocks.len(), 26);
     assert!(blocks
         .iter()
-        .all(|b| b.kind == BlockKind::Work { rework: false }));
+        .all(|b| b.kind == BlockKind::Work { rework: false, no_point: false }));
     let i = r.inputs(&Settings::default());
     assert_eq!(
         (i.day_minutes, i.work_points, i.target_points),
@@ -54,10 +54,10 @@ fn off_grid_meeting_counts_in_whole_blocks() {
     let m = PlannedWindow::new(hm(9, 30), hm(10, 0), PlannedKind::Meeting, "1:1");
     let r = DayRecord::new(hm(9, 0), hm(17, 40), vec![m]);
     let b = r.blocks();
-    assert_eq!(b[0].kind, BlockKind::Work { rework: false });
+    assert_eq!(b[0].kind, BlockKind::Work { rework: false, no_point: false });
     assert_eq!(b[1].kind, BlockKind::Planned(PlannedKind::Meeting));
     assert_eq!(b[2].kind, BlockKind::Planned(PlannedKind::Meeting));
-    assert_eq!(b[3].kind, BlockKind::Work { rework: false });
+    assert_eq!(b[3].kind, BlockKind::Work { rework: false, no_point: false });
     assert_eq!(r.planned_minutes(), 40);
     assert_eq!(r.planned[0].start, hm(9, 20));
 
@@ -602,7 +602,7 @@ fn starting_mid_block_counts_that_block_from_its_grid_start() {
     let blocks = t.record.blocks();
     // 09:00 was missed; the 09:20 block is Work as though started on time.
     assert_eq!(blocks[0].kind, BlockKind::Lost { category: None });
-    assert_eq!(blocks[1].kind, BlockKind::Work { rework: false });
+    assert_eq!(blocks[1].kind, BlockKind::Work { rework: false, no_point: false });
     assert_eq!(blocks[1].start, hm(9, 20));
 }
 
@@ -633,9 +633,9 @@ fn any_block_can_be_turned_into_work_or_lost_and_back() {
     let kind = |r: &DayRecord, s| r.blocks().into_iter().find(|b| b.start == s).unwrap().kind;
     // Back-fill a missed block as Work.
     r.set_type(hm(9, 0), Some(BlockType::Work)).unwrap();
-    assert_eq!(kind(r, hm(9, 0)), BlockKind::Work { rework: false });
+    assert_eq!(kind(r, hm(9, 0)), BlockKind::Work { rework: false, no_point: false });
     r.set_rework(hm(9, 0), true).unwrap();
-    assert_eq!(kind(r, hm(9, 0)), BlockKind::Work { rework: true });
+    assert_eq!(kind(r, hm(9, 0)), BlockKind::Work { rework: true, no_point: false });
     // Turn Work into Lost, then categorise it.
     r.set_type(hm(10, 0), Some(BlockType::Lost)).unwrap();
     assert_eq!(kind(r, hm(10, 0)), BlockKind::Lost { category: None });
@@ -643,7 +643,7 @@ fn any_block_can_be_turned_into_work_or_lost_and_back() {
     // Planned time can be overridden, and restored.
     let before = r.inputs(&Settings::default());
     r.set_type(hm(12, 0), Some(BlockType::Work)).unwrap();
-    assert_eq!(kind(r, hm(12, 0)), BlockKind::Work { rework: false });
+    assert_eq!(kind(r, hm(12, 0)), BlockKind::Work { rework: false, no_point: false });
     assert_eq!(r.inputs(&Settings::default()).planned_minutes, before.planned_minutes - 20);
     r.set_type(hm(12, 0), None).unwrap();
     assert!(matches!(kind(r, hm(12, 0)), BlockKind::Planned(_)));
@@ -763,4 +763,52 @@ fn a_running_stop_across_the_trim_starts_at_the_new_start() {
     t.trim_start_to(hm(9, 0)).unwrap();
     assert_eq!(t.mode(), Mode::Downtime { since: hm(9, 0) });
     assert_eq!(t.record.down_since, Some(hm(9, 0)));
+}
+
+// FR-010a: a Work block worked without earning its point.
+
+#[test]
+fn a_no_point_block_is_run_time_without_a_point() {
+    let mut r = day();
+    r.set_no_point(hm(9, 0), true).unwrap();
+    r.set_no_point(hm(9, 20), true).unwrap();
+    assert_eq!(r.blocks()[0].kind, BlockKind::Work { rework: false, no_point: true });
+    let i = r.inputs(&Settings::default());
+    // 24 of 26 blocks earned a point; all 520 minutes still ran.
+    assert_eq!((i.work_points, i.work_minutes, i.run_minutes()), (24, 480, 520));
+    let m = Metrics::from_inputs(&i);
+    assert_eq!((m.efficiency * 1000.0).round(), 923.0);
+    assert_eq!(m.availability, 1.0);
+    // Unmarking gives the point back.
+    r.set_no_point(hm(9, 20), false).unwrap();
+    assert_eq!(r.inputs(&Settings::default()).work_points, 25);
+}
+
+#[test]
+fn no_point_and_rework_clear_each_other() {
+    let mut r = day();
+    r.set_rework(hm(9, 0), true).unwrap();
+    r.set_no_point(hm(9, 0), true).unwrap();
+    assert_eq!(r.blocks()[0].kind, BlockKind::Work { rework: false, no_point: true });
+    r.set_rework(hm(9, 0), true).unwrap();
+    assert_eq!(r.blocks()[0].kind, BlockKind::Work { rework: true, no_point: false });
+}
+
+#[test]
+fn only_work_blocks_take_no_point_and_bulk_skips_the_rest() {
+    let mut r = day();
+    r.add_downtime(hm(9, 0), hm(9, 20));
+    assert_eq!(r.set_no_point(hm(9, 0), true), Err(EditError::NotWork));
+    let out = r.apply_bulk(&[hm(9, 0), hm(9, 20), hm(9, 40)], BulkChange::NoPoint(true));
+    assert_eq!((out.applied, out.skipped), (2, 1));
+    assert_eq!(r.inputs(&Settings::default()).work_points, 23);
+}
+
+#[test]
+fn a_day_of_only_no_point_blocks_is_a_zero_work_day() {
+    let mut r = day();
+    let starts: Vec<u32> = r.blocks().iter().map(|b| b.start).collect();
+    r.apply_bulk(&starts, BulkChange::NoPoint(true));
+    let res = day_result(Some(&r.inputs(&Settings::default())));
+    assert_eq!(res.status, DayStatus::ZeroWork);
 }

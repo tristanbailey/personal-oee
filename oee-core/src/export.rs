@@ -103,12 +103,13 @@ pub fn days_csv(days: &[ExportDay], settings: &Settings) -> String {
 }
 
 pub fn blocks_csv(days: &[ExportDay], _settings: &Settings) -> String {
-    let mut out = format!("date,block_start,block_end,type,category,rework,note,uncategorised{EOL}");
+    let mut out = format!("date,block_start,block_end,type,category,rework,note,uncategorised,no_point{EOL}");
     for d in days {
         let Some(record) = &d.record else { continue };
         for b in record.blocks_until(d.until) {
+            let no_point = matches!(b.kind, BlockKind::Work { no_point: true, .. });
             let (ty, category, rework, uncategorised) = match b.kind {
-                BlockKind::Work { rework } => ("work", "", rework, false),
+                BlockKind::Work { rework, .. } => ("work", "", rework, false),
                 BlockKind::Lost { category } => (
                     "lost",
                     // FR-027: uncategorised counts as System Down.
@@ -120,7 +121,7 @@ pub fn blocks_csv(days: &[ExportDay], _settings: &Settings) -> String {
                 BlockKind::Planned(PlannedKind::Meeting) => ("meeting", "", false, false),
             };
             out.push_str(&format!(
-                "{},{},{},{ty},{category},{rework},{},{uncategorised}{EOL}",
+                "{},{},{},{ty},{category},{rework},{},{uncategorised},{no_point}{EOL}",
                 d.date,
                 hhmm(b.start),
                 hhmm(b.end),

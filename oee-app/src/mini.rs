@@ -80,7 +80,7 @@ pub fn view(tracker: Option<&Tracker>, now: u32) -> View {
     let lost_now = matches!(t.mode(), Mode::Downtime { .. }).then(|| lost_blocks(&live, now) - lost_blocks(&t.record, now));
     let rework_target = rework_target(&live, now, ended, lost_now.is_some());
     let rework_on = rework_target.is_some_and(|s| {
-        live.blocks().iter().any(|b| b.start == s && matches!(b.kind, BlockKind::Work { rework: true }))
+        live.blocks().iter().any(|b| b.start == s && matches!(b.kind, BlockKind::Work { rework: true, .. }))
     });
     let waiting = t.record.uncategorised().len();
     View {
@@ -120,7 +120,7 @@ pub fn toggle_rework(tracker: &mut Tracker, now: u32) -> Option<bool> {
         .record
         .blocks()
         .iter()
-        .any(|b| b.start == start && matches!(b.kind, BlockKind::Work { rework: true }));
+        .any(|b| b.start == start && matches!(b.kind, BlockKind::Work { rework: true, .. }));
     tracker.record.set_rework(start, !on).ok()?;
     Some(!on)
 }

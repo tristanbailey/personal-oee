@@ -91,6 +91,7 @@ _All lost time is a time loss (FR-023), so every category reduces Availability t
 
 ### 5.3 Scoring
 - **FR-010** — A completed Work block = **1 Work point**.
+- **FR-010a** — A Work block can be marked **No point**: it was worked, but the cycle's work wasn't finished, so it scores **no Work point**. Its minutes still count as run time, so Efficiency drops (FR-048), as it did in the owner's spreadsheet. The mark is optional and can be set or cleared later. A block can't be both No point and Rework, since Rework is a mark on a point that was earned: setting one clears the other. A day whose Work blocks are all marked No point has 0 Work points and is a zero-work day (FR-045a).
 - **FR-018** — **Rework** marks work spent on errors or corrections.
 - **FR-019** — Rework is a **manual, optional** mark on a **Work** block. Each Work block can carry at most one.
 - **FR-020** — Each mark counts as **1 rework** in tallies and reports.
@@ -323,3 +324,4 @@ _Weekly totals: 2,600 day min, 550 planned, 400 lost, 74 points against a target
 - 2026-12-14 — Operating ranges for the daily and weekly figures, this week's and today's forecasts, and a mark to leave a day out of the range, and phases to compare consistency before and after a change of work (FR-055 to FR-055e; Q35, Q36)
 - 2026-12-14 — Import of daily totals from a spreadsheet, scored like any day but without blocks (FR-056)
 - 2026-12-14 — Efficiency is the work done in the time that ran: (Work − 0.5 × Rework) × cycle time ÷ run time, as in the owner's spreadsheet. The target is what to aim for and no longer part of Efficiency (FR-046, FR-048, FR-050, FR-043, Appendix A; Q20, Q26)
+- 2026-12-14 — No point mark on a Work block: worked, but no Work point earned, so Efficiency drops (FR-010a)

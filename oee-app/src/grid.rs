@@ -96,9 +96,16 @@ pub fn rows(record: &DayRecord, now: u32, mode: Mode) -> Vec<Row> {
             _ if current && in_downtime => (Fill::Lost, "Stopped…".into()),
             BlockKind::Work { .. } if current => (Fill::Work, "In progress".into()),
             BlockKind::Work { .. } if !finished => (Fill::Future, String::new()),
-            BlockKind::Work { rework } => (
+            BlockKind::Work { rework, no_point } => (
                 Fill::Work,
-                if rework { "Rework" } else { "Work" }.into(),
+                if no_point {
+                    "No point"
+                } else if rework {
+                    "Rework"
+                } else {
+                    "Work"
+                }
+                .into(),
             ),
             BlockKind::Lost { category: None } => (Fill::Uncategorised, "Categorise".into()),
             BlockKind::Lost {
@@ -111,7 +118,7 @@ pub fn rows(record: &DayRecord, now: u32, mode: Mode) -> Vec<Row> {
             end: b.end,
             fill,
             label,
-            rework: matches!(b.kind, BlockKind::Work { rework: true }),
+            rework: matches!(b.kind, BlockKind::Work { rework: true, .. }),
             has_note: b.note.is_some(),
             current,
         };

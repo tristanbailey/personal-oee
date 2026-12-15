@@ -124,6 +124,26 @@ fn rework_marks_and_unmarks_work_blocks() {
 }
 
 #[test]
+fn no_point_takes_the_point_away_and_clears_rework() {
+    let s = Sandbox::new("nopoint");
+    s.day_with_a_stop();
+    s.ok(&["block", "rework", "--blocks", "09:00", "--now", "11:00"]);
+    let before = s.ok(&["day", "status", "--now", "11:00"])["result"]["inputs"]["work_points"].as_u64().unwrap();
+    let v = s.ok(&["block", "no-point", "--blocks", "09:00,09:20", "--now", "11:00"]);
+    assert_eq!(v["result"]["inputs"]["work_points"].as_u64().unwrap(), before - 2);
+    assert_eq!(v["result"]["inputs"]["rework_points"], 0);
+    assert_eq!(s.block("09:00")["no_point"], true);
+    assert_eq!(s.block("09:00")["rework"], false);
+    let v = s.ok(&["block", "no-point", "--blocks", "09:20", "--off", "--now", "11:00"]);
+    assert_eq!(v["result"]["inputs"]["work_points"].as_u64().unwrap(), before - 1);
+    // Lost time can't be marked; bulk takes it with --no-point.
+    s.err(&["block", "no-point", "--blocks", "10:00", "--now", "11:00"], 4, "not_work");
+    let v = s.ok(&["block", "bulk", "--blocks", "09:40..10:20", "--no-point", "on", "--now", "11:00"]);
+    assert_eq!(v["result"]["skipped"].as_array().unwrap().len(), 1);
+    s.err(&["block", "bulk", "--blocks", "09:40", "--no-point", "maybe", "--now", "11:00"], 2, "bad_no_point");
+}
+
+#[test]
 fn a_strict_edit_changes_all_or_none() {
     let s = Sandbox::new("atomic");
     s.day_with_a_stop();
@@ -214,7 +234,7 @@ fn the_catalogue_describes_every_block_command() {
     let names: Vec<&str> = v["result"]["commands"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect();
     for n in [
         "block list", "block uncategorised", "block set-type", "block reset-type",
-        "block categorise", "block rework", "block note", "block bulk",
+        "block categorise", "block rework", "block no-point", "block note", "block bulk",
     ] {
         assert!(names.contains(&n), "{n} missing");
         assert_eq!(s.ok(&["schema", n])["ok"], true, "{n} has no schema");

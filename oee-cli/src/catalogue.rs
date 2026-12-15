@@ -110,7 +110,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         name: "block list",
-        summary: "Every block: start, end, kind, category, rework, note, uncategorised, finished",
+        summary: "Every block: start, end, kind, category, rework, no_point, note, uncategorised, finished",
         writes: false,
         args: &[],
     },
@@ -148,6 +148,12 @@ pub const COMMANDS: &[Command] = &[
         args: &[("--blocks <T,..|T..T>", "start times"), ("--off", "unmark instead")],
     },
     Command {
+        name: "block no-point",
+        summary: "Mark Work blocks as No point: worked, but the point wasn't earned; clears Rework (--off unmarks); all or none are changed",
+        writes: true,
+        args: &[("--blocks <T,..|T..T>", "start times"), ("--off", "unmark instead")],
+    },
+    Command {
         name: "block note",
         summary: "Set a block's note; no --note clears it",
         writes: true,
@@ -161,7 +167,8 @@ pub const COMMANDS: &[Command] = &[
             ("--blocks <T,..|T..T>", "start times"),
             ("--type <work|lost|break|meeting>", "or"),
             ("--category <name>", "or"),
-            ("--rework <on|off>", "exactly one of the three"),
+            ("--rework <on|off>", "or"),
+            ("--no-point <on|off>", "exactly one of the four"),
         ],
     },
     Command {
@@ -395,14 +402,14 @@ pub fn schema_for(name: &str) -> Option<Value> {
         ])))]),
         "block list" => object(&[
             ("date", string()),
-            ("blocks", json!({ "type": "array", "description": "start, end, kind (work|lost|planned), rework, category, planned_kind, uncategorised, note, finished" })),
+            ("blocks", json!({ "type": "array", "description": "start, end, kind (work|lost|planned), rework, no_point, category, planned_kind, uncategorised, note, finished" })),
         ]),
         "block uncategorised" => object(&[
             ("date", string()),
             ("count", json!({ "type": "integer" })),
             ("blocks", json!({ "type": "array", "description": "the same block objects as `block list`" })),
         ]),
-        "block set-type" | "block reset-type" | "block categorise" | "block rework" | "block note" | "block bulk" => {
+        "block set-type" | "block reset-type" | "block categorise" | "block rework" | "block no-point" | "block note" | "block bulk" => {
             block_edit_schema(name)
         }
         "calendar list" => object(&[("entries", json!({ "type": "array", "description": "id, day, from, to, kind, label, counts_as ({from,to,minutes} or null)" }))]),

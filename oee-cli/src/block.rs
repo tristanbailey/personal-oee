@@ -53,6 +53,14 @@ pub enum BlockCommand {
         #[arg(long)]
         off: bool,
     },
+    /// Mark Work blocks as No point (worked, but the point wasn't earned), or
+    /// unmark with --off. Marking clears Rework. All or none are changed.
+    NoPoint {
+        #[arg(long, value_name = "BLOCKS")]
+        blocks: String,
+        #[arg(long)]
+        off: bool,
+    },
     /// Set a block's note; leave out --note to clear it.
     Note {
         /// A block's start (HH:MM), or `now` for the block running now.
@@ -73,6 +81,9 @@ pub enum BlockCommand {
         /// on | off
         #[arg(long, value_name = "on|off")]
         rework: Option<String>,
+        /// on | off
+        #[arg(long = "no-point", value_name = "on|off")]
+        no_point: Option<String>,
     },
     /// Lost blocks still waiting for a category.
     Uncategorised,
@@ -86,6 +97,7 @@ impl BlockCommand {
             BlockCommand::ResetType { .. } => "block reset-type",
             BlockCommand::Categorise { .. } => "block categorise",
             BlockCommand::Rework { .. } => "block rework",
+            BlockCommand::NoPoint { .. } => "block no-point",
             BlockCommand::Note { .. } => "block note",
             BlockCommand::Bulk { .. } => "block bulk",
             BlockCommand::Uncategorised => "block uncategorised",
@@ -110,12 +122,16 @@ pub fn run(ctx: &Context, cmd: &BlockCommand) -> Result<Reply, CliError> {
             let on = !*off;
             edit_spec(ctx, blocks, |r, s| r.set_rework(s, on))
         }
+        BlockCommand::NoPoint { blocks, off } => {
+            let on = !*off;
+            edit_spec(ctx, blocks, |r, s| r.set_no_point(s, on))
+        }
         BlockCommand::Note { block, note } => {
             let note = note.clone();
             edit(ctx, block, |r, s| r.set_note(s, note.clone()))
         }
-        BlockCommand::Bulk { blocks, kind, category, rework } => {
-            let change = bulk_change(kind.as_deref(), category.as_deref(), rework.as_deref())?;
+        BlockCommand::Bulk { blocks, kind, category, rework, no_point } => {
+            let change = bulk_change(kind.as_deref(), category.as_deref(), rework.as_deref(), no_point.as_deref())?;
             bulk(ctx, blocks, change)
         }
     }
@@ -147,16 +163,23 @@ fn parse_category(text: &str) -> Result<LostCategory, CliError> {
         })
 }
 
-fn bulk_change(kind: Option<&str>, category: Option<&str>, rework: Option<&str>) -> Result<BulkChange, CliError> {
-    match (kind, category, rework) {
-        (Some(k), None, None) => Ok(BulkChange::Type(parse_type(k)?)),
-        (None, Some(c), None) => Ok(BulkChange::Category(parse_category(c)?)),
-        (None, None, Some(r)) => match r.trim().to_ascii_lowercase().as_str() {
-            "on" => Ok(BulkChange::Rework(true)),
-            "off" => Ok(BulkChange::Rework(false)),
-            _ => Err(CliError::usage("bad_rework", format!("Couldn't read --rework \"{r}\". Use on or off."))),
-        },
-        _ => Err(CliError::usage("bulk_needs_one_change", "Give exactly one of --type, --category or --rework.")),
+fn bulk_change(
+    kind: Option<&str>,
+    category: Option<&str>,
+    rework: Option<&str>,
+    no_point: Option<&str>,
+) -> Result<BulkChange, CliError> {
+    let on_off = |flag: &str, code: &'static str, v: &str| match v.trim().to_ascii_lowercase().as_str() {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        _ => Err(CliError::usage(code, format!("Couldn't read --{flag} \"{v}\". Use on or off."))),
+    };
+    match (kind, category, rework, no_point) {
+        (Some(k), None, None, None) => Ok(BulkChange::Type(parse_type(k)?)),
+        (None, Some(c), None, None) => Ok(BulkChange::Category(parse_category(c)?)),
+        (None, None, Some(r), None) => Ok(BulkChange::Rework(on_off("rework", "bad_rework", r)?)),
+        (None, None, None, Some(n)) => Ok(BulkChange::NoPoint(on_off("no-point", "bad_no_point", n)?)),
+        _ => Err(CliError::usage("bulk_needs_one_change", "Give exactly one of --type, --category, --rework or --no-point.")),
     }
 }
 
@@ -212,7 +235,7 @@ fn edit_error(e: EditError, start: u32) -> CliError {
         EditError::NotWork => CliError::new(
             Exit::Rule,
             "not_work",
-            format!("The block at {} is not Work; only Work blocks can be marked as Rework.", hhmm(start)),
+            format!("The block at {} is not Work; only Work blocks can be marked as Rework or No point.", hhmm(start)),
         )
         .hint("Run `office-oee block list` and pick a block with kind \"work\"."),
     }
@@ -342,6 +365,7 @@ fn bulk(ctx: &Context, spec: &str, change: BulkChange) -> Result<Reply, CliError
             BulkChange::Type(ty) => copy.set_type(s, Some(ty)),
             BulkChange::Category(c) => copy.categorise(s, c),
             BulkChange::Rework(r) => copy.set_rework(s, r),
+            BulkChange::NoPoint(on) => copy.set_no_point(s, on),
         };
         if let Err(e) = tried {
             skipped.push(json!({ "start": hhmm(s), "code": edit_code(e), "reason": e.to_string() }));
