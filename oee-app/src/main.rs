@@ -785,6 +785,20 @@ impl eframe::App for App {
         if shortcut || d_key || menu.toggle {
             self.toggle_downtime(now);
         }
+        // D-72: Home goes back to this week on the Week and Team tabs.
+        let home = week_screen::home_key_goes(
+            ctx.input(|i| i.key_pressed(egui::Key::Home)),
+            ctx.input(|i| i.modifiers.any()),
+            ctx.wants_keyboard_input(),
+            matches!(self.tab, tabs::Tab::Week | tabs::Tab::Team) && self.past_day.is_none(),
+        );
+        if home {
+            let this_week = week_screen::week_start(self.today);
+            match self.tab {
+                tabs::Tab::Team => self.team_monday = this_week,
+                _ => self.week_monday = this_week,
+            }
+        }
         let clicked = self.notifier.as_ref().is_some_and(|n| n.take_open());
         let dock = reopen::should_show(reopen::take_requested(), self.window_visible);
         // The View menu and Settings… show a screen, with the window forward.
@@ -932,7 +946,7 @@ impl eframe::App for App {
             egui::CentralPanel::default().show(ctx, |ui| match self.tab {
                 tabs::Tab::Week => {
                     let working = week_view.as_ref().map_or(0, |v| v.working_days);
-                    go_to = week_screen::show_nav(ui, monday, working);
+                    go_to = week_screen::show_nav(ui, monday, week_screen::week_start(today), working);
                     export_now = export_screen::show(ui, &mut self.export_form);
                     if let Some(v) = &week_view {
                         egui::ScrollArea::vertical().show(ui, |ui| {
@@ -967,7 +981,9 @@ impl eframe::App for App {
                 tabs::Tab::Team => {
                     match self.team.shown() {
                         // The figures shown, with the week they are for, until the new ones arrive.
-                        Some(l) => team_go = team_screen::show(ui, &l.state, l.monday, &mut self.team_form),
+                        Some(l) => {
+                            team_go = team_screen::show(ui, &l.state, l.monday, week_screen::week_start(today), &mut self.team_form)
+                        }
                         None => {
                             ui.heading("Team");
                             ui.label("Reading the team folder…");

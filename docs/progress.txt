@@ -411,3 +411,14 @@
   - The scratchpad copy had been cleared overnight; recopied, real folder untouched.
     Also seen: 4 real day files fail `check` (bad_day_length, days ended
     mid-block); there before this work. 527 tests pass.
+
+2026-12-15  D-72: "This week" button on the Week and Team tabs (1.1.33)
+  - One shared row, week_screen::week_row, now draws ‹ week › for both tabs
+    (the Team tab had its own copy). "This week" shows only when another week
+    is on screen, so it never sits there doing nothing.
+  - Thinking: the button logic is two pure functions (offers_this_week,
+    nav_target) so it is tested without egui, as CLAUDE.md asks for logic
+    pulled out of update(). Home key added too (the backlog's nice-to-have),
+    gated like the D key: not while typing, not with modifiers, not with a
+    past day open.
+  - Not checked by eye in the running app. 529 tests pass.

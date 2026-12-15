@@ -353,7 +353,7 @@ fn picker(ui: &mut egui::Ui, form: &mut TeamForm, moving: Option<&str>, in_team:
 }
 
 /// Draw the tab.
-pub fn show(ui: &mut egui::Ui, state: &TeamState, monday: NaiveDate, form: &mut TeamForm) -> Option<TeamAction> {
+pub fn show(ui: &mut egui::Ui, state: &TeamState, monday: NaiveDate, this_week: NaiveDate, form: &mut TeamForm) -> Option<TeamAction> {
     let mut act: Option<TeamAction> = None;
     match state {
         TeamState::NoTeam => {
@@ -383,16 +383,8 @@ pub fn show(ui: &mut egui::Ui, state: &TeamState, monday: NaiveDate, form: &mut 
     }
     picker(ui, form, v.moving.as_deref(), true, &mut act);
     ui.add_space(4.0);
-    let mut go: Option<NaiveDate> = None;
-    ui.horizontal(|ui| {
-        if ui.button("‹").clicked() {
-            go = Some(oee_store::weekly::prev_week(monday));
-        }
-        ui.heading(week_screen::title(monday));
-        if ui.button("›").clicked() {
-            go = Some(oee_store::weekly::next_week(monday));
-        }
-    });
+    // D-72: the same row as the Week tab, with "This week".
+    let go = week_screen::week_row(ui, monday, this_week);
     egui::ScrollArea::vertical().show(ui, |ui| {
         ui.label(&v.subline);
         ui.add_space(6.0);
@@ -494,7 +486,7 @@ mod tests {
             let (state, form) = (&self.state, &mut self.form);
             let mut act = None;
             let out = self.ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| act = show(ui, state, date(4), form));
+                egui::CentralPanel::default().show(ctx, |ui| act = show(ui, state, date(4), date(4), form));
             });
             self.nodes = out.platform_output.accesskit_update.map(|u| u.nodes.into_iter().map(|(_, n)| n).collect()).unwrap_or_default();
             act

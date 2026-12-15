@@ -527,20 +527,59 @@ pub fn show_table(ui: &mut egui::Ui, view: &WeekView) -> Option<NaiveDate> {
     clicked
 }
 
-/// Draw the navigation. Returns the week to show if a button was pressed.
-pub fn show_nav(ui: &mut egui::Ui, monday: NaiveDate, working: usize) -> Option<NaiveDate> {
-    let mut go = None;
+/// A button on the week row (D-72).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WeekNav {
+    Earlier,
+    Later,
+    ThisWeek,
+}
+
+/// D-72: "This week" is offered only when another week is on screen.
+pub fn offers_this_week(monday: NaiveDate, this_week: NaiveDate) -> bool {
+    monday != this_week
+}
+
+/// The Monday a button on the week row goes to.
+pub fn nav_target(nav: WeekNav, monday: NaiveDate, this_week: NaiveDate) -> NaiveDate {
+    match nav {
+        WeekNav::Earlier => prev_week(monday),
+        WeekNav::Later => next_week(monday),
+        WeekNav::ThisWeek => this_week,
+    }
+}
+
+/// The ‹ week › row shared by the Week and Team tabs, with "This week" when
+/// another week is shown (D-72). `this_week` is the current week's Monday.
+/// Returns the week to show if a button was pressed.
+pub fn week_row(ui: &mut egui::Ui, monday: NaiveDate, this_week: NaiveDate) -> Option<NaiveDate> {
+    let mut nav = None;
     ui.horizontal(|ui| {
-        if ui.button("‹").clicked() {
-            go = Some(prev_week(monday));
+        if ui.button("‹").on_hover_text("Earlier week").clicked() {
+            nav = Some(WeekNav::Earlier);
         }
         ui.heading(title(monday));
-        if ui.button("›").clicked() {
-            go = Some(next_week(monday));
+        if ui.button("›").on_hover_text("Later week").clicked() {
+            nav = Some(WeekNav::Later);
+        }
+        if offers_this_week(monday, this_week) && ui.button("This week").on_hover_text("Home").clicked() {
+            nav = Some(WeekNav::ThisWeek);
         }
     });
+    nav.map(|n| nav_target(n, monday, this_week))
+}
+
+/// Draw the navigation. Returns the week to show if a button was pressed.
+pub fn show_nav(ui: &mut egui::Ui, monday: NaiveDate, this_week: NaiveDate, working: usize) -> Option<NaiveDate> {
+    let go = week_row(ui, monday, this_week);
     ui.label(subline(working));
     go
+}
+
+/// D-72: the Home key goes to this week on the Week and Team tabs, unless a
+/// text box has the keyboard or a modifier is held.
+pub fn home_key_goes(pressed: bool, modifiers: bool, typing: bool, on_week_or_team: bool) -> bool {
+    pressed && !modifiers && !typing && on_week_or_team
 }
 
 #[cfg(test)]
@@ -794,6 +833,29 @@ mod tests {
     fn titles_match_the_example_and_cross_months() {
         assert_eq!(title(d(10, 19)), "19 Oct – 25 Oct");
         assert_eq!(title(d(10, 26)), "26 Oct – 1 Nov");
+    }
+
+    #[test]
+    fn this_week_is_offered_away_from_the_current_week_and_goes_to_its_monday() {
+        let this_week = d(12, 14);
+        assert!(!offers_this_week(this_week, this_week));
+        assert!(offers_this_week(d(12, 7), this_week));
+        assert!(offers_this_week(d(12, 21), this_week));
+        assert!(offers_this_week(NaiveDate::from_ymd_opt(2024, 9, 2).unwrap(), this_week));
+        for monday in [d(12, 7), d(12, 21), NaiveDate::from_ymd_opt(2024, 9, 2).unwrap()] {
+            assert_eq!(nav_target(WeekNav::ThisWeek, monday, this_week), this_week);
+        }
+        assert_eq!(nav_target(WeekNav::Earlier, d(12, 7), this_week), d(11, 30));
+        assert_eq!(nav_target(WeekNav::Later, d(12, 7), this_week), d(12, 14));
+    }
+
+    #[test]
+    fn the_home_key_goes_home_only_on_the_week_and_team_tabs_when_not_typing() {
+        assert!(home_key_goes(true, false, false, true));
+        assert!(!home_key_goes(false, false, false, true));
+        assert!(!home_key_goes(true, true, false, true), "with a modifier");
+        assert!(!home_key_goes(true, false, true, true), "typing in a box");
+        assert!(!home_key_goes(true, false, false, false), "on another tab");
     }
 
     #[test]
