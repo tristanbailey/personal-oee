@@ -812,3 +812,16 @@ fn a_day_of_only_no_point_blocks_is_a_zero_work_day() {
     let res = day_result(Some(&r.inputs(&Settings::default())));
     assert_eq!(res.status, DayStatus::ZeroWork);
 }
+
+#[test]
+fn an_old_day_file_loads_with_leave_out_of_range_off_and_it_is_only_saved_when_on() {
+    let mut r = DayRecord::new(hm(9, 0), hm(17, 0), vec![]);
+    let json = serde_json::to_string(&r).unwrap();
+    assert!(!json.contains("leave_out_of_range"), "{json}");
+    let old: DayRecord = serde_json::from_str(&json).unwrap();
+    assert!(!old.leave_out_of_range);
+    r.leave_out_of_range = true;
+    let json = serde_json::to_string(&r).unwrap();
+    let back: DayRecord = serde_json::from_str(&json).unwrap();
+    assert!(back.leave_out_of_range);
+}

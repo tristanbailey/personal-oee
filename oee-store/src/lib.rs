@@ -28,6 +28,7 @@ pub mod lock;
 pub mod membership;
 pub mod moves;
 pub mod publish;
+pub mod ranges;
 pub mod seed;
 pub mod settings;
 pub mod start;

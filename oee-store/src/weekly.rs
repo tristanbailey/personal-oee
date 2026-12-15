@@ -23,6 +23,10 @@ pub trait Scored {
     fn is_imported(&self) -> bool {
         false
     }
+    /// FR-055d: marked to leave out of the operating range and forecasts.
+    fn left_out_of_range(&self) -> bool {
+        false
+    }
 }
 
 impl Scored for DayRecord {
@@ -34,6 +38,9 @@ impl Scored for DayRecord {
     }
     fn cycle_minutes(&self) -> u32 {
         self.cycle_minutes
+    }
+    fn left_out_of_range(&self) -> bool {
+        self.leave_out_of_range
     }
     fn to_export(&self, date: NaiveDate, is_today: bool, now: u32) -> ExportDay {
         let (record, until) = if is_today { (live(self, now), now) } else { (self.clone(), self.end) };
@@ -101,10 +108,13 @@ impl Scored for SavedDay {
     fn is_imported(&self) -> bool {
         matches!(self, SavedDay::Imported(_))
     }
+    fn left_out_of_range(&self) -> bool {
+        matches!(self, SavedDay::Logged(r) if r.leave_out_of_range)
+    }
 }
 
 /// Today's record with a stop still running counted up to `now`.
-fn live(record: &DayRecord, now: u32) -> DayRecord {
+pub(crate) fn live(record: &DayRecord, now: u32) -> DayRecord {
     let mut live = record.clone();
     if let Some(since) = live.down_since {
         live.add_downtime(since, now);

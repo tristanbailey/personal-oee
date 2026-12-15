@@ -17,6 +17,9 @@ pub fn title(date: NaiveDate) -> String {
     date.format("%a %-d %b").to_string()
 }
 
+/// FR-055d: what the tick box does.
+pub const LEAVE_OUT_HINT: &str = "Leave this day out of the normal ranges and forecasts, for a day of illness, travel or setup. It still counts in every score and report.";
+
 pub fn missing_text(date: NaiveDate) -> String {
     format!("Nothing logged on {}. It counts as a day off.", title(date))
 }
@@ -130,6 +133,11 @@ pub fn show(ctx: &egui::Context, ui: &mut egui::Ui, day: &mut PastDay, settings:
             record.finalise();
         }
     }
+    ui.add_space(6.0);
+    // D-67, FR-055d: a day of illness, travel or setup, left out of the
+    // normal range and the forecasts. Saved like any other edit.
+    ui.checkbox(&mut record.leave_out_of_range, "Leave out of range")
+        .on_hover_text(LEAVE_OUT_HINT);
     ui.add_space(6.0);
 
     let rows = grid::rows(record, record.end, Mode::Ended);

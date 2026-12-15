@@ -261,6 +261,13 @@ pub struct WeekView {
     pub waterfall: Option<Waterfall>,
 }
 
+/// D-67: mark the finished days whose OEE is outside the normal range.
+pub fn mark_unusual(view: &mut WeekView, dates: &[NaiveDate]) {
+    for row in view.rows.iter_mut().filter(|r| r.date.is_some_and(|d| dates.contains(&d))) {
+        row.label.push_str(" · unusual");
+    }
+}
+
 impl WeekView {
     pub fn build<D: Scored>(
         days: &[(NaiveDate, Option<D>)],

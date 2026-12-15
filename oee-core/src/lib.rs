@@ -14,6 +14,7 @@
 //! - [`week`]: pooled weekly figures and report helpers.
 //! - [`goal`]: the weekly OEE goal's status and streak.
 //! - [`trends`]: one pooled result per week, for the trend chart.
+//! - [`range`]: operating ranges (XmR) and forecasts for today and this week.
 //! - [`team`]: team figures pooled from members' published days, one team at a time.
 //! - [`calendar`]: the repeating weekly Planned Downtime calendar.
 //! - [`timeline`]: a day's 20-minute blocks, built from downtime events and edits.
@@ -24,6 +25,7 @@ pub mod category;
 pub mod export;
 pub mod goal;
 pub mod metrics;
+pub mod range;
 pub mod rules;
 pub mod team;
 pub mod timeline;

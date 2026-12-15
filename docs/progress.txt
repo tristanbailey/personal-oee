@@ -422,3 +422,18 @@
     gated like the D key: not while typing, not with modifiers, not with a
     past day open.
   - Not checked by eye in the running app. 529 tests pass.
+
+2026-12-15  D-67: operating ranges and forecasts (1.1.34)
+  - Built in four layers, tests after each: oee-core range.rs (XmR, signals,
+    forecasts, fixed-seed SplitMix64), oee-store ranges.rs (baseline days and
+    weeks, today's open blocks, wording), CLI (report ranges, report forecast,
+    day leave-out), app (ranges_view.rs and small hooks in tiles, trends,
+    week_screen, past_day, main).
+  - Thinking: the wording lives in oee-store so the app and CLI say the same
+    thing. Tile values are judged only once the day has ended, since a partial
+    day's Availability isn't comparable with whole days. Imported days count
+    in the baseline: they are real finished days, and without them the owner
+    would wait weeks for a range. The weekly band pools weeks as reported.
+  - Real data copy: OEE range 37–123% is wide because Efficiency and OEE are
+    uncapped (FR-055). Worth watching whether that's useful.
+  - Not checked by eye in the running app. 556 tests pass.

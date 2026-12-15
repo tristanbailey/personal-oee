@@ -105,6 +105,7 @@ pub fn show(
     points: &[WeekPoint<NaiveDate>],
     today: NaiveDate,
     goal: Option<u32>,
+    band: Option<(f64, f64)>,
 ) {
     ui.horizontal(|ui| {
         ui.heading("Trends");
@@ -139,6 +140,12 @@ pub fn show(
         let (rect, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
         diamond(ui, rect.center(), 5.0, pal.change);
         ui.label(RichText::new("Over capacity").small());
+        if band.is_some() {
+            ui.add_space(6.0);
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(16.0, 10.0), Sense::hover());
+            ui.painter().rect_filled(rect, 2.0, pal.ink.gamma_multiply(0.12));
+            ui.label(RichText::new("Normal week (OEE)").small());
+        }
         if goal.is_some() {
             ui.add_space(6.0);
             let (rect, _) = ui.allocate_exact_size(Vec2::new(16.0, 10.0), Sense::hover());
@@ -188,6 +195,12 @@ pub fn show(
                 pal.muted,
             );
         }
+    }
+    // D-67, FR-055a: the weekly OEE band, shaded behind the lines.
+    if let Some((lower, upper)) = band {
+        let (lo, hi) = (lower.clamp(0.0, top), upper.clamp(0.0, top));
+        let area = Rect::from_min_max(Pos2::new(plot.left(), y_of(hi)), Pos2::new(plot.right(), y_of(lo)));
+        ui.painter().rect_filled(area, 0.0, pal.ink.gamma_multiply(0.12));
     }
     // Week labels, thinned to fit.
     let every = i64::from((weeks / 6).max(1));
