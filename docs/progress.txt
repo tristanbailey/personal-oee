@@ -392,3 +392,22 @@
     that has no point.
   - Blocks CSV: new column at the end, so scripts reading by position still work.
   - App UI not checked by eye. 509 tests pass. Next: back to D-69.
+
+2026-12-15  D-69: import daily totals from the owner's spreadsheet (1.1.32)
+  - Committed D-71 first (1.1.31) on "continue the work".
+  - Step 1: oee-store::imported (CSV reader, row checks, worked-out target,
+    apply), imported.json, `data import totals|remove`, `check` reads it.
+  - Step 2: a `Scored` trait over DayRecord / ImportedDay / SavedDay, and the
+    weekly builders and build_days made generic over it. Thinking: imported
+    days have totals but no blocks, and every report already went through
+    day_inputs(record); a trait kept the existing callers and ~40 tests as
+    they were, instead of changing every (date, Option<DayRecord>) in the app.
+  - Day files always win; an unreadable imported.json counts as none (like an
+    unreadable day file) so the app never stops, and `check` reports it.
+  - Real sheet: 441 days in, 0 refused. 386 of 440 days score exactly as the
+    sheet's own columns. The other 54 all have Rework from 8 Oct 2024 on,
+    where the sheet's formula takes ~0.028 per Rework point, not 0.5. Kept
+    the app's 0.5 (the owner's stated rule) and raised it with the owner.
+  - The scratchpad copy had been cleared overnight; recopied, real folder untouched.
+    Also seen: 4 real day files fail `check` (bad_day_length, days ended
+    mid-block); there before this work. 527 tests pass.

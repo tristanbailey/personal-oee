@@ -3,7 +3,7 @@
 
 use chrono::{Duration, NaiveDate};
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Shape, Stroke, Vec2};
-use oee_core::{DayRecord, Settings, WeekPoint};
+use oee_core::{Settings, WeekPoint};
 
 use crate::theme;
 use crate::tiles::pct;
@@ -43,8 +43,8 @@ pub fn first_monday(current_monday: NaiveDate, range: Range) -> NaiveDate {
 
 /// FR-051 to FR-053: one pooled point per working week in the range. Today
 /// counts up to `now`. Weeks with nothing logged have no point.
-pub fn series(
-    all_days: &[(NaiveDate, DayRecord)],
+pub fn series<D: oee_store::weekly::Scored>(
+    all_days: &[(NaiveDate, D)],
     today: NaiveDate,
     now: u32,
     settings: &Settings,
@@ -272,6 +272,7 @@ fn diamond(ui: &egui::Ui, c: Pos2, r: f32, colour: Color32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oee_core::DayRecord;
     use oee_core::hm;
 
     fn d(m: u32, day: u32) -> NaiveDate {
@@ -310,7 +311,7 @@ mod tests {
     fn future_days_and_empty_ranges_give_no_points() {
         let days = vec![(d(11, 3), full())];
         assert!(series(&days, d(10, 29), hm(12, 0), &Settings::default(), Range::Weeks4).is_empty());
-        assert!(series(&[], d(10, 29), hm(12, 0), &Settings::default(), Range::Weeks4).is_empty());
+        assert!(series::<DayRecord>(&[], d(10, 29), hm(12, 0), &Settings::default(), Range::Weeks4).is_empty());
     }
 
     #[test]

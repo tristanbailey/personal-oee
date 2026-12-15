@@ -9,6 +9,7 @@ fn day(date: &str, record: DayRecord) -> ExportDay {
         date: date.into(),
         record: Some(record),
         until,
+        imported: None,
     }
 }
 
@@ -17,6 +18,7 @@ fn day_off(date: &str) -> ExportDay {
         date: date.into(),
         record: None,
         until: 0,
+        imported: None,
     }
 }
 
@@ -287,4 +289,29 @@ fn date_labels_and_iso_weeks_match_chrono_for_every_day_of_a_decade() {
     }
     assert_eq!(date_label("2026-02-30"), None);
     assert_eq!(date_label("not a date"), None);
+}
+
+#[test]
+fn an_imported_day_exports_its_totals_without_blocks() {
+    // FR-056: no record, so no start, finish or blocks; scored from its totals.
+    let inputs = DayInputs {
+        day_minutes: 510,
+        planned_minutes: 140,
+        losses: LossMinutes::new(0, 20, 0, 0, 30),
+        work_points: 13,
+        target_points: 20,
+        ..Default::default()
+    }
+    .with_cycle(20);
+    let d = ExportDay {
+        date: "2024-09-02".into(),
+        record: None,
+        until: 0,
+        imported: Some(export::ImportedTotals { inputs, cycle_minutes: 20 }),
+    };
+    let s = Settings::default();
+    let row = lines(&days_csv(std::slice::from_ref(&d), &s))[1].to_string();
+    assert!(row.starts_with("2024-09-02,worked,,,510,140,50,13,0,20,0.8649,0.8125,1.0000,0.7027"), "{row}");
+    assert_eq!(lines(&blocks_csv(std::slice::from_ref(&d), &s)).len(), 1);
+    assert_eq!(lines(&totals_csv(&[d], &s))[1], "Sep 2,36,50,510,140,0,20,0,0,30,13,0,20");
 }

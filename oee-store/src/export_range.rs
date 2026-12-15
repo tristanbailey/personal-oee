@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{Datelike, Duration, NaiveDate, Weekday};
 use oee_core::export::ExportDay;
-use oee_core::DayRecord;
+use crate::weekly::Scored;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Range {
@@ -56,34 +56,22 @@ pub fn resolve(
 /// (today only up to `now`, counting a stop still running). A weekday with no
 /// record is a day-off row. Weekends without a record and dates after today
 /// are left out, as on the Week tab.
-pub fn build_days(
+pub fn build_days<D: Scored>(
     from: NaiveDate,
     to: NaiveDate,
-    saved: &[(NaiveDate, DayRecord)],
+    saved: &[(NaiveDate, D)],
     today: NaiveDate,
     now: u32,
 ) -> Vec<ExportDay> {
     let mut out = Vec::new();
     let mut date = from;
     while date <= to {
-        let record = saved.iter().find(|(d, _)| *d == date).map(|(_, r)| r);
-        match record {
-            Some(r) if date == today => {
-                let mut live = r.clone();
-                if let Some(since) = live.down_since {
-                    live.add_downtime(since, now);
-                }
-                out.push(ExportDay { date: date.to_string(), record: Some(live), until: now });
-            }
-            Some(r) => out.push(ExportDay {
-                date: date.to_string(),
-                record: Some(r.clone()),
-                until: r.end,
-            }),
+        match saved.iter().find(|(d, _)| *d == date).map(|(_, r)| r) {
+            Some(day) => out.push(day.to_export(date, date == today, now)),
             None => {
                 let weekend = matches!(date.weekday(), Weekday::Sat | Weekday::Sun);
                 if !weekend && date <= today {
-                    out.push(ExportDay { date: date.to_string(), record: None, until: 0 });
+                    out.push(ExportDay { date: date.to_string(), record: None, until: 0, imported: None });
                 }
             }
         }
@@ -133,6 +121,7 @@ pub fn write_totals(dir: &Path, from: NaiveDate, to: NaiveDate, totals_csv: &str
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oee_core::DayRecord;
     use oee_core::hm;
 
     fn d(day: u32) -> NaiveDate {
@@ -183,7 +172,7 @@ mod tests {
 
     #[test]
     fn dates_after_today_are_left_out() {
-        let days = build_days(d(26), d(30), &[], d(28), hm(12, 0));
+        let days = build_days::<DayRecord>(d(26), d(30), &[], d(28), hm(12, 0));
         assert_eq!(days.len(), 3);
     }
 

@@ -2,13 +2,13 @@
 
 use chrono::{Duration, NaiveDate};
 use eframe::egui::{self, Color32, RichText};
-use oee_core::{day_result, waterfall, DayInputs, DayRecord, DayStatus, LostCategory, Metrics, Settings, StepKind};
+use oee_core::{day_result, waterfall, DayInputs, DayStatus, LostCategory, Metrics, Settings, StepKind};
 
 use crate::theme;
 use crate::tiles::{pct, week_tiles, Tile};
 
 pub use oee_store::weekly::{day_inputs, next_week, prev_week, report, week_start, working_days};
-use oee_store::weekly::{over_capacity, rework_minutes, table_days};
+use oee_store::weekly::{over_capacity, rework_minutes, table_days, Scored};
 
 /// "19 Oct – 25 Oct" for the week starting on `monday`.
 pub fn title(monday: NaiveDate) -> String {
@@ -199,8 +199,8 @@ pub const NO_OVER_CAPACITY: &str = "No over-capacity days yet.";
 
 /// FR-043: every saved day with Efficiency over 100%, newest first
 /// (`weekly::over_capacity`), as the review list shows it.
-pub fn over_capacity_rows(
-    all_days: &[(NaiveDate, DayRecord)],
+pub fn over_capacity_rows<D: Scored>(
+    all_days: &[(NaiveDate, D)],
     today: NaiveDate,
     now: u32,
     settings: &Settings,
@@ -262,8 +262,8 @@ pub struct WeekView {
 }
 
 impl WeekView {
-    pub fn build(
-        days: &[(NaiveDate, Option<DayRecord>)],
+    pub fn build<D: Scored>(
+        days: &[(NaiveDate, Option<D>)],
         today: NaiveDate,
         now: u32,
         settings: &Settings,
@@ -278,9 +278,15 @@ impl WeekView {
                 let result = day_result(inputs.as_ref());
                 let pill = Pill::of(&result);
                 let [a, e, q, o] = row_values(&result.metrics);
+                // FR-056: an imported day has totals only; say so beside its date.
+                let imported = record.as_ref().is_some_and(|r| r.is_imported());
                 TableRow {
                     date: Some(*date),
-                    label: date.format("%a %-d").to_string(),
+                    label: if imported {
+                        format!("{} · imported", date.format("%a %-d"))
+                    } else {
+                        date.format("%a %-d").to_string()
+                    },
                     pill: Some(pill),
                     availability: a,
                     efficiency: e,
@@ -540,6 +546,7 @@ pub fn show_nav(ui: &mut egui::Ui, monday: NaiveDate, working: usize) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oee_core::DayRecord;
     use oee_core::hm;
 
     fn d(m: u32, day: u32) -> NaiveDate {
@@ -569,7 +576,7 @@ mod tests {
 
     #[test]
     fn a_week_of_days_off_is_all_zeros() {
-        let days = vec![(d(10, 26), None), (d(10, 27), None)];
+        let days: Vec<(NaiveDate, Option<DayRecord>)> = vec![(d(10, 26), None), (d(10, 27), None)];
         let r = report(&days, d(10, 26), hm(12, 0), &Settings::default());
         assert_eq!(r.days_counted, 0);
         assert_eq!(r.metrics.oee, 0.0);
@@ -772,7 +779,7 @@ mod tests {
         let all = vec![(d(10, 21), DayRecord::new(hm(9, 0), hm(9, 20), vec![]))];
         // 1 of 20 points is far from over capacity.
         assert!(over_capacity_rows(&all, d(11, 5), hm(12, 0), &Settings::default()).is_empty());
-        assert!(over_capacity_rows(&[], d(11, 5), hm(12, 0), &Settings::default()).is_empty());
+        assert!(over_capacity_rows::<DayRecord>(&[], d(11, 5), hm(12, 0), &Settings::default()).is_empty());
         assert_eq!(NO_OVER_CAPACITY, "No over-capacity days yet.");
     }
 
@@ -808,6 +815,6 @@ mod tests {
         let rec = || Some(DayRecord::new(hm(9, 0), hm(17, 40), vec![]));
         let days = vec![(d(10, 26), rec()), (d(10, 27), None), (d(10, 28), rec())];
         assert_eq!(working_days(&days), 2);
-        assert_eq!(working_days(&[]), 0);
+        assert_eq!(working_days::<DayRecord>(&[]), 0);
     }
 }
