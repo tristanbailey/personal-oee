@@ -1,0 +1,14 @@
+#!/bin/sh
+# Refuse a commit whose message doesn't say whether the change is a one-way
+# door (hard to undo once shipped) or a two-way door (a revert undoes it).
+# See REVIEW.md. Install: git config core.hooksPath scripts/hooks
+msg="$1"
+first=$(head -n 1 "$msg")
+case "$first" in
+  Merge\ *|fixup!*|squash!*|amend!*) exit 0 ;;
+esac
+if grep -v '^#' "$msg" | grep -Eq '^Door: (one-way|two-way)[[:space:]]*$'; then
+  exit 0
+fi
+echo "commit-msg: add a line 'Door: one-way' or 'Door: two-way' to the message (see REVIEW.md)." >&2
+exit 1

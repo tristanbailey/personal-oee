@@ -1,0 +1,43 @@
+#!/bin/sh
+# A commit on develop whose message says `Door: one-way` gets a code review
+# straight away (see REVIEW.md). The review runs in the background, so the
+# commit isn't held up. Its findings go to .git/code-review/<sha>.md, with a
+# macOS notification when it's done.
+# Skip it once with SKIP_DOOR_REVIEW=1 git commit ...
+# DOOR_REVIEW_DRY_RUN=1 prints what would run instead of running it.
+[ -n "$SKIP_DOOR_REVIEW" ] && exit 0
+git_dir=$(git rev-parse --git-dir)
+# Not while a rebase or cherry-pick replays commits.
+[ -d "$git_dir/rebase-merge" ] || [ -d "$git_dir/rebase-apply" ] || [ -f "$git_dir/CHERRY_PICK_HEAD" ] && exit 0
+[ "$(git symbolic-ref --short -q HEAD)" = "develop" ] || exit 0
+git log -1 --format=%B | grep -Eq '^Door: one-way[[:space:]]*$' || exit 0
+
+sha=$(git rev-parse HEAD)
+short=$(git rev-parse --short HEAD)
+subject=$(git log -1 --format=%s)
+out_dir="$git_dir/code-review"
+out="$out_dir/$short.md"
+prompt="/code-review high Review only commit $sha (\"$subject\"): its changes are \`git show $sha\`. The commit is marked Door: one-way, so follow REVIEW.md's one-way door section and say what can't be undone."
+
+if [ -n "$DOOR_REVIEW_DRY_RUN" ]; then
+  echo "door review would run for $short, writing $out"
+  echo "prompt: $prompt"
+  exit 0
+fi
+if ! command -v claude >/dev/null 2>&1; then
+  echo "post-commit: one-way door commit $short, but 'claude' isn't on PATH; run /code-review by hand." >&2
+  exit 0
+fi
+mkdir -p "$out_dir"
+echo "post-commit: one-way door commit $short; code review running in the background, findings in $out" >&2
+top=$(git rev-parse --show-toplevel)
+(
+  cd "$top" || exit 0
+  {
+    echo "# Code review of $short: $subject"
+    echo
+    claude -p "$prompt" --allowedTools "Read Grep Glob Agent Bash(git *)" 2>&1
+  } > "$out"
+  osascript -e "display notification \"Findings in .git/code-review/$short.md\" with title \"One-way door review done\"" >/dev/null 2>&1
+) </dev/null >/dev/null 2>&1 &
+exit 0
