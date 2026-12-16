@@ -168,6 +168,11 @@ pub struct DayRecord {
     /// before T-08); a day recorded for one team is never published to another.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team: Option<crate::team::TeamId>,
+    /// FR-055d: left out of the operating range and the forecasts (a day of
+    /// illness, travel or setup). It still counts in every score and report.
+    /// Days saved before it existed load with it off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub leave_out_of_range: bool,
     edits: BTreeMap<u32, BlockEdit>,
 }
 
@@ -194,6 +199,7 @@ impl DayRecord {
             cycle_minutes: cycle,
             scored_with: None,
             team: None,
+            leave_out_of_range: false,
             edits: BTreeMap::new(),
         }
     }

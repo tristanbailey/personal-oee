@@ -14,6 +14,7 @@ mod notify;
 mod past_day;
 mod practice;
 mod publish_worker;
+mod ranges_view;
 mod reminder;
 mod settings;
 mod team_screen;
@@ -105,6 +106,10 @@ struct App {
     /// When the last frame ran, to notice the Mac waking from sleep.
     last_frame: chrono::DateTime<Local>,
     all_days_cache: Option<(std::time::Instant, Vec<(NaiveDate, oee_store::weekly::SavedDay)>)>,
+    /// D-67: the baseline days for today's tiles and pace line, for the date
+    /// they were worked out on. Refreshed every 5 minutes, at a new date and
+    /// after a past day is saved (it may have been left out).
+    range_cache: Option<(NaiveDate, std::time::Instant, oee_store::ranges::Baseline)>,
     /// T-04: publishes each saved day's totals to its team, on its own
     /// thread so a slow team folder never holds up the window (T-18).
     publishing: publish_worker::PublishWorker,
@@ -207,6 +212,7 @@ impl App {
             week_cache: None,
             export_form: export_screen::ExportForm::default(),
             all_days_cache: None,
+            range_cache: None,
             publishing,
             last_publish: std::time::Instant::now(),
             now: 0,
@@ -327,6 +333,20 @@ impl App {
         &self.week_cache.as_ref().expect("just filled").days
     }
 
+    /// D-67: the baseline days before today (FR-055), cached.
+    fn today_baseline(&mut self) -> &oee_store::ranges::Baseline {
+        let stale = self
+            .range_cache
+            .as_ref()
+            .is_none_or(|(date, at, _)| *date != self.today || at.elapsed().as_secs() >= 300);
+        if stale {
+            let all = self.store.as_ref().map(|s| s.load_all_saved()).unwrap_or_default();
+            let b = oee_store::ranges::baseline_days(&all, self.today, self.today, &self.settings.core);
+            self.range_cache = Some((self.today, std::time::Instant::now(), b));
+        }
+        &self.range_cache.as_ref().expect("just filled").2
+    }
+
     fn all_days(&mut self) -> &[(NaiveDate, oee_store::weekly::SavedDay)] {
         let stale = self
             .all_days_cache
@@ -375,6 +395,8 @@ impl App {
             Ok(()) => {
                 pd.last_saved = json;
                 let date = pd.date;
+                // D-67: it may have been left out of the range, or changed.
+                self.range_cache = None;
                 self.publish(date);
             }
             Err(SaveError::Unreadable(e)) => {
@@ -919,19 +941,27 @@ impl eframe::App for App {
 
         if self.tab != tabs::Tab::Today {
             let goal = self.settings.goal.active();
-            let (week_view, review, trend, streak) = if self.tab == tabs::Tab::Week {
+            let (week_view, review, trend, streak, projection, band) = if self.tab == tabs::Tab::Week {
                 let (today, now_min) = (self.today, now);
-                let days = self.week_days();
-                let view = week_screen::WeekView::build(days, today, now_min, &core);
+                let today_record = self.tracker.as_ref().map(|t| t.record.clone());
+                let days = self.week_days().to_vec();
+                let mut view = week_screen::WeekView::build(&days, today, now_min, &core);
                 let range = self.trend_range;
+                let monday = self.week_monday;
                 let all = self.all_days();
                 let review = week_screen::over_capacity_rows(all, today, now_min, &core);
                 let trend = trends_screen::series(all, today, now_min, &core, range);
                 // The streak looks back over every saved week, not just the chart's range.
                 let streak = goal.map_or(0, |g| oee_store::weekly::streak(all, today, now_min, &core, g));
-                (Some(view), review, trend, streak)
+                // D-67: unusual days, this week's projection and the weekly band.
+                let unusual = ranges_view::unusual_days(&days, all, today, &core);
+                week_screen::mark_unusual(&mut view, &unusual);
+                let baseline = oee_store::ranges::baseline_days(all, today, today, &core);
+                let projection = ranges_view::projection(&days, monday, today_record.as_ref(), today, now_min, &baseline, &core);
+                let band = ranges_view::oee_band(all, today, &core);
+                (Some(view), review, trend, streak, projection, band)
             } else {
-                (None, Vec::new(), Vec::new(), 0)
+                (None, Vec::new(), Vec::new(), 0, None, None)
             };
             let today = self.today;
             let monday = self.week_monday;
@@ -957,12 +987,17 @@ impl eframe::App for App {
                                 let line = goal_screen::line(g, v.oee, v.working_days, monday, today, streak);
                                 goal_screen::show(ui, &line);
                             }
+                            // D-67, FR-055b: beside the goal status, and never changing it.
+                            if let Some(p) = &projection {
+                                ui.add_space(4.0);
+                                ui.label(egui::RichText::new(p).strong());
+                            }
                             ui.add_space(10.0);
                             open_date = week_screen::show_table(ui, v).or(open_date);
                             ui.add_space(10.0);
                             week_screen::show_loss_bars(ui, &v.losses);
                             ui.add_space(10.0);
-                            trends_screen::show(ui, &mut self.trend_range, &trend, today, goal);
+                            trends_screen::show(ui, &mut self.trend_range, &trend, today, goal, band);
                             ui.add_space(10.0);
                             open_date = week_screen::show_review(ui, &review).or(open_date);
                             ui.add_space(10.0);
@@ -1060,15 +1095,24 @@ impl eframe::App for App {
             None => {}
         }
 
-        if let Some(t) = &self.tracker {
+        if self.tracker.is_some() {
+            let core = self.settings.core;
+            let baseline = self.today_baseline().clone();
+            let t = self.tracker.as_ref().expect("checked");
             let inputs = t.inputs_at(now);
             let result = day_result(Some(&inputs));
             let ended = t.mode() == Mode::Ended;
-            let tiles = tiles::tiles(&inputs, &result.metrics, ended);
+            // D-67: each tile's normal range, and the pace while the day runs.
+            let tiles = ranges_view::with_ranges(tiles::tiles(&inputs, &result.metrics, ended), ranges_view::tile_ranges(&baseline, &inputs, ended));
+            let pace = ranges_view::pace(&t.record, now, ended, &baseline, &core);
             let banners = tiles::banners(&result, ended);
             egui::TopBottomPanel::top("tiles").show(ctx, |ui| {
                 ui.add_space(4.0);
                 tiles::show(ui, &tiles);
+                if let Some(p) = &pace {
+                    ui.add_space(2.0);
+                    ui.label(egui::RichText::new(p).strong());
+                }
                 for b in &banners {
                     ui.add_space(4.0);
                     tiles::show_banner(ui, b);

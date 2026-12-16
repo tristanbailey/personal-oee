@@ -13,7 +13,11 @@ use oee_store::weekly::{self, day_inputs, over_capacity, report as pooled, serie
 use serde_json::{json, Value};
 
 use crate::day::{data_err, open, parse_date, Open};
-use crate::output::{CliError, Reply};
+use crate::output::{CliError, Exit, Reply};
+use oee_core::range::{signals, Figure, Forecast, Range, Side, MIN_BASELINE_DAYS, MIN_BASELINE_WEEKS};
+use oee_store::ranges::{
+    baseline_days, baseline_weeks, normal_text, not_enough_text, pace_text, projected_text, this_week_forecast, today_forecast, week_band, Baseline,
+};
 use crate::view::{self, category_name};
 use crate::Context;
 
@@ -45,6 +49,10 @@ pub enum ReportCommand {
         #[arg(long, value_name = "DATE")]
         to: Option<String>,
     },
+    /// FR-055: each figure's normal range from past days, and where --date sits in it.
+    Ranges,
+    /// FR-055b, FR-055c: today's Work points at the finish and this week's projected OEE.
+    Forecast,
 }
 
 #[derive(Subcommand, Debug)]
@@ -85,6 +93,8 @@ impl ReportCommand {
             ReportCommand::Trends { .. } => "report trends",
             ReportCommand::Goal { .. } => "report goal",
             ReportCommand::Losses { .. } => "report losses",
+            ReportCommand::Ranges => "report ranges",
+            ReportCommand::Forecast => "report forecast",
         }
     }
 }
@@ -103,6 +113,8 @@ pub fn run(ctx: &Context, cmd: &ReportCommand) -> Result<Reply, CliError> {
         ReportCommand::Trends { weeks } => trends(ctx, &o, *weeks)?,
         ReportCommand::Goal { week_of } => goal(ctx, &o, week_of.as_deref())?,
         ReportCommand::Losses { from, to } => losses(ctx, &o, from.as_deref(), to.as_deref())?,
+        ReportCommand::Ranges => ranges(ctx, &o)?,
+        ReportCommand::Forecast => forecast(ctx, &o)?,
     };
     Ok(result.into())
 }
@@ -142,6 +154,129 @@ fn day(ctx: &Context, o: &Open) -> Result<Value, CliError> {
     });
     v["metrics"]["status"] = json!(view::status_name(result.status));
     Ok(v)
+}
+
+/// FR-055: `not_enough_days` when the baseline is short, with the count.
+fn not_enough(days: usize) -> CliError {
+    CliError::new(Exit::Rule, "not_enough_days", format!("{}: a range needs {MIN_BASELINE_DAYS} finished, worked days before the date.", not_enough_text(days)))
+        .hint(format!("{days} of {MIN_BASELINE_DAYS} so far. Days off, zero-work days, days left out and days at another cycle time don't count."))
+}
+
+fn round6(x: f64) -> Value {
+    json!((x * 1e6).round() / 1e6)
+}
+
+fn range_json(figure: Figure, r: &Range) -> Value {
+    json!({
+        "centre": round6(r.centre),
+        "lower": round6(r.lower),
+        "upper": round6(r.upper),
+        "average_moving_range": round6(r.average_moving_range),
+        "display": normal_text(figure, r),
+    })
+}
+
+fn forecast_json(f: &Forecast) -> Value {
+    json!({ "projection": round6(f.projection), "low": round6(f.low), "high": round6(f.high) })
+}
+
+fn baseline_json(b: &Baseline) -> Value {
+    json!({
+        "days": b.days.len(),
+        "needed": MIN_BASELINE_DAYS,
+        "first": b.days.first().map(|(d, _)| d.to_string()),
+        "last": b.days.last().map(|(d, _)| d.to_string()),
+        "cycle_minutes": b.cycle_minutes,
+    })
+}
+
+/// FR-055, FR-055a: `report ranges`. The baseline is the days before --date.
+fn ranges(ctx: &Context, o: &Open) -> Result<Value, CliError> {
+    let (today, now, core) = (ctx.now.date, ctx.now.minutes, &o.settings.core);
+    let all = all_days(o);
+    let baseline = baseline_days(&all, ctx.date, today, core);
+    if !baseline.enough() {
+        return Err(not_enough(baseline.days.len()));
+    }
+    let day = all.iter().find(|(d, _)| *d == ctx.date).map(|(_, d)| day_inputs(d, ctx.date == today, now, core));
+    let worked = day.as_ref().filter(|i| i.work_points > 0);
+    let figures: Vec<Value> = Figure::ALL
+        .iter()
+        .filter_map(|f| baseline.range(*f).map(|r| (*f, r)))
+        .map(|(f, r)| {
+            let values: Vec<f64> = baseline.days.iter().map(|(_, d)| f.of(d)).collect();
+            let value = worked.map(|i| f.of(i));
+            let mut v = range_json(f, &r);
+            v["figure"] = json!(f.key());
+            v["value"] = value.map_or(Value::Null, round6);
+            v["place"] = json!(value.map(|x| r.place(x).key()));
+            v["shift"] = json!(signals(&values, &r).shift.map(Side::key));
+            v
+        })
+        .collect();
+    let weeks = baseline_weeks(&all, ctx.date, core);
+    let band: Vec<Value> = [Figure::Availability, Figure::Efficiency, Figure::Quality, Figure::Oee]
+        .iter()
+        .filter_map(|f| week_band(&weeks, *f).map(|r| (*f, r)))
+        .map(|(f, r)| {
+            let mut v = range_json(f, &r);
+            v["figure"] = json!(f.key());
+            v
+        })
+        .collect();
+    Ok(json!({
+        "date": ctx.date.to_string(),
+        "status": view::status_name(day_result(day.as_ref()).status),
+        "baseline": baseline_json(&baseline),
+        "figures": figures,
+        "week": {
+            "weeks": weeks.len(),
+            "needed": MIN_BASELINE_WEEKS,
+            "band": if band.is_empty() { Value::Null } else { json!(band) },
+        },
+    }))
+}
+
+/// FR-055b, FR-055c: `report forecast`, as at --date: its day projected to
+/// the finish and its week projected to Friday.
+fn forecast(ctx: &Context, o: &Open) -> Result<Value, CliError> {
+    let (today, core) = (ctx.date, &o.settings.core);
+    let now = if ctx.date == ctx.now.date { ctx.now.minutes } else if ctx.date < ctx.now.date { 24 * 60 } else { 0 };
+    let all = all_days(o);
+    let baseline = baseline_days(&all, today, today, core);
+    if !baseline.enough() {
+        return Err(not_enough(baseline.days.len()));
+    }
+    let record = o.store.load_day(today).map_err(|e| data_err(&format!("Couldn't read the day {today}"), e))?;
+    let today_json = record.as_ref().and_then(|r| today_forecast(r, now, &baseline, core)).map(|t| {
+        json!({
+            "points": forecast_json(&t.points),
+            "points_so_far": t.points_so_far,
+            "open_blocks_left": t.open_blocks_left,
+            "target_points": t.target_points,
+            "metrics": view::metrics_json(&t.metrics),
+            "display": pace_text(&t),
+        })
+    });
+    let week = o.store.load_week_saved(week_start(today));
+    let w = this_week_forecast(&week, record.as_ref(), today, now, &baseline, core);
+    let week_json = w.map(|w| {
+        json!({
+            "week_of": week_start(today).to_string(),
+            "weekdays_left": w.weekdays_left,
+            "availability": forecast_json(&w.availability),
+            "efficiency": forecast_json(&w.efficiency),
+            "quality": forecast_json(&w.quality),
+            "oee": forecast_json(&w.oee),
+            "display": projected_text(&w.oee),
+        })
+    });
+    Ok(json!({
+        "date": today.to_string(),
+        "baseline": baseline_json(&baseline),
+        "today": today_json,
+        "week": week_json,
+    }))
 }
 
 fn goal_json(o: &Open, oee: f64, days_counted: usize, monday: NaiveDate, today: NaiveDate, all: &[(NaiveDate, SavedDay)], now: u32) -> Value {

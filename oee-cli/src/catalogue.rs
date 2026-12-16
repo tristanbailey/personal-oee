@@ -91,6 +91,12 @@ pub const COMMANDS: &[Command] = &[
         args: &[],
     },
     Command {
+        name: "day leave-out",
+        summary: "Leave a finished day out of the operating range and forecasts, or put it back (FR-055d)",
+        writes: true,
+        args: &[("on|off", "on leaves the day out; off puts it back")],
+    },
+    Command {
         name: "day show",
         summary: "The whole record: planned windows, stops, every block, metrics",
         writes: false,
@@ -283,6 +289,18 @@ pub const COMMANDS: &[Command] = &[
         args: &[("--from <DATE>", "first date"), ("--to <DATE>", "last date")],
     },
     Command {
+        name: "report ranges",
+        summary: "Each figure's normal range from the latest 20 worked days before --date, where --date sits in it, and the weekly band (FR-055)",
+        writes: false,
+        args: &[],
+    },
+    Command {
+        name: "report forecast",
+        summary: "Today's Work points at the finish and this week's projected OEE, as at --date (FR-055b, FR-055c)",
+        writes: false,
+        args: &[],
+    },
+    Command {
         name: "export csv",
         summary: "The days, blocks and spreadsheet totals CSV files (reads data; writes only to --out)",
         writes: false,
@@ -405,7 +423,7 @@ pub fn schema_for(name: &str) -> Option<Value> {
         ]),
         "schema" => json!({ "type": "object", "description": "A JSON Schema document" }),
         "day start" | "day status" | "day toggle" | "day downtime start" | "day downtime stop"
-        | "day extend" | "day trim" | "day end" | "day finish" | "day show" => day_state_schema(name),
+        | "day extend" | "day trim" | "day end" | "day finish" | "day show" | "day leave-out" => day_state_schema(name),
         "day list" => object(&[("days", array_of(object(&[
             ("date", string()),
             ("start", string()),
@@ -511,6 +529,19 @@ pub fn schema_for(name: &str) -> Option<Value> {
             ("categories", json!({ "type": "array", "description": "category, label, minutes, blocks" })),
             ("rework_blocks", json!({ "type": "integer" })),
             ("rework_minutes", json!({ "type": "integer" })),
+        ]),
+        "report ranges" => object(&[
+            ("date", string()),
+            ("status", json!({ "type": "string", "description": "worked, zero-work or day-off" })),
+            ("baseline", json!({ "type": "object", "description": "days, needed, first, last, cycle_minutes" })),
+            ("figures", json!({ "type": "array", "description": "figure, centre, lower, upper, average_moving_range, display, value, place (inside/above/below), shift (above/below/null)" })),
+            ("week", json!({ "type": "object", "description": "weeks, needed, band (figure, centre, lower, upper, display; null under 6 weeks)" })),
+        ]),
+        "report forecast" => object(&[
+            ("date", string()),
+            ("baseline", json!({ "type": "object", "description": "days, needed, first, last, cycle_minutes" })),
+            ("today", json!({ "type": ["object", "null"], "description": "points (projection, low, high), points_so_far, open_blocks_left, target_points, metrics, display" })),
+            ("week", json!({ "type": ["object", "null"], "description": "week_of, weekdays_left, availability, efficiency, quality, oee (projection, low, high), display" })),
         ]),
         "export csv" => object(&[
             ("from", string()),
@@ -623,6 +654,10 @@ fn day_state_schema(name: &str) -> Value {
     }
     if name == "day finish" {
         fields.push(("defaulted_to_system_down", json!({ "type": "integer" })));
+    }
+    if name == "day leave-out" {
+        fields.push(("leave_out_of_range", json!({ "type": "boolean" })));
+        fields.push(("changed", json!({ "type": "boolean" })));
     }
     if name == "day show" {
         fields.push(("record", json!({ "type": "object", "description": "start, end, finalised, planned, downtime (the stops), blocks" })));

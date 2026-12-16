@@ -58,6 +58,18 @@ pub enum DayCommand {
     },
     /// Remove a saved day (needs --yes).
     Delete,
+    /// FR-055d: leave a finished day out of the operating range and forecasts
+    /// (illness, travel, setup). It still counts in every score and report.
+    LeaveOut {
+        #[arg(value_enum)]
+        state: OnOff,
+    },
+}
+
+#[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnOff {
+    On,
+    Off,
 }
 
 #[derive(Subcommand, Debug, Clone, Copy)]
@@ -81,6 +93,7 @@ impl DayCommand {
             DayCommand::Show => "day show",
             DayCommand::List { .. } => "day list",
             DayCommand::Delete => "day delete",
+            DayCommand::LeaveOut { .. } => "day leave-out",
         }
     }
 }
@@ -99,6 +112,7 @@ pub fn run(ctx: &Context, cmd: &DayCommand) -> Result<Reply, CliError> {
         DayCommand::Show => show(ctx),
         DayCommand::List { from, to } => list(ctx, from.as_deref(), to.as_deref()),
         DayCommand::Delete => delete(ctx),
+        DayCommand::LeaveOut { state } => leave_out(ctx, *state == OnOff::On),
     }
 }
 
@@ -397,6 +411,24 @@ fn finish(ctx: &Context) -> Result<Reply, CliError> {
     let saved = save(ctx, &o, &t)?;
     let mut state = with_saved(state_json(ctx, &t), saved.written);
     state["defaulted_to_system_down"] = json!(defaulted);
+    Ok(Reply { result: state, notices: saved.with_team(notices_json(&notices)) })
+}
+
+/// FR-055d: mark or unmark a finished day. Today's day can be marked once it
+/// has ended.
+fn leave_out(ctx: &Context, on: bool) -> Result<Reply, CliError> {
+    let o = open(ctx, true)?;
+    let (mut t, notices) = load_tracker(ctx, &o)?;
+    if ctx.date >= ctx.now.date && !matches!(t.mode(), Mode::Ended) {
+        return Err(CliError::new(Exit::Rule, "day_not_finished", format!("The day {} hasn't finished yet.", ctx.date))
+            .hint("Only a finished day can be left out of the range. Run `office-oee day end` first."));
+    }
+    let changed = t.record.leave_out_of_range != on;
+    t.record.leave_out_of_range = on;
+    let saved = if changed { save(ctx, &o, &t)? } else { Saved { written: false, team: None } };
+    let mut state = with_saved(state_json(ctx, &t), saved.written);
+    state["leave_out_of_range"] = json!(on);
+    state["changed"] = json!(changed);
     Ok(Reply { result: state, notices: saved.with_team(notices_json(&notices)) })
 }
 

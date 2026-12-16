@@ -17,6 +17,10 @@ pub struct Tile {
     pub caption: String,
     /// The OEE tile is drawn dark.
     pub inverted: bool,
+    /// D-67: "Normal 40–100%", or "Not enough days yet (4 of 10)".
+    pub range: Option<String>,
+    /// D-67: the value is outside its normal range.
+    pub unusual: bool,
 }
 
 /// Availability, Efficiency, Quality and OEE. `ended` switches the OEE caption
@@ -38,24 +42,32 @@ fn build(inputs: &DayInputs, m: &Metrics, oee_caption: &str) -> [Tile; 4] {
             value: pct(m.availability),
             caption: format!("{} min lost of {available}", inputs.downtime_minutes()),
             inverted: false,
+            range: None,
+            unusual: false,
         },
         Tile {
             title: "Efficiency",
             value: pct(m.efficiency),
             caption: format!("{} of {} points", inputs.work_points, inputs.target_points),
             inverted: false,
+            range: None,
+            unusual: false,
         },
         Tile {
             title: "Quality",
             value: pct(m.quality),
             caption: format!("{} rework", inputs.rework_points),
             inverted: false,
+            range: None,
+            unusual: false,
         },
         Tile {
             title: "OEE",
             value: pct(m.oee),
             caption: oee_caption.into(),
             inverted: true,
+            range: None,
+            unusual: false,
         },
     ]
 }
@@ -126,6 +138,12 @@ pub fn show(ui: &mut egui::Ui, tiles: &[Tile; 4]) {
                     ui.label(RichText::new(tile.title).color(ink).small());
                     ui.label(RichText::new(&tile.value).color(ink).size(30.0).strong());
                     ui.label(RichText::new(&tile.caption).color(ink).small());
+                    // D-67: the normal range, and a word when the value is outside it.
+                    if let Some(range) = &tile.range {
+                        let text = if tile.unusual { format!("{range} · unusual") } else { range.clone() };
+                        let r = RichText::new(text).color(ink).small();
+                        ui.label(if tile.unusual { r.strong() } else { r.weak() });
+                    }
                 });
         }
     });
